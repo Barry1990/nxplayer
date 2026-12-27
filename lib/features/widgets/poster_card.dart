@@ -237,7 +237,7 @@ class _ResumeCardState extends State<ResumeCard> {
     final remainLabel = _remainingLabel(item);
 
     return SizedBox(
-      width: 288,
+      width: 308,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),

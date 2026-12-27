@@ -8,6 +8,8 @@ import '../../domain/player/player_engine.dart';
 class MpvPlayerEngine implements PlayerEngine {
   final Player player;
   late final VideoController controller;
+  String _currentFileFormat = '';
+  bool _formatCheckedForCurrentMedia = false;
 
   MpvPlayerEngine({PlayerSettings? initialSettings})
       : player = Player(
@@ -138,11 +140,18 @@ class MpvPlayerEngine implements PlayerEngine {
       await _safeSetProperty(platform, 'demuxer-max-back-bytes', '${bytes ~/ 4}');
       await _safeSetProperty(platform, 'sub-auto', 'fuzzy');
       await _safeSetProperty(platform, 'ytdl', 'no');
-      // HLS / m3u8 多 TS 分片时长解析与跨分片 Seek 优化
+      // HLS / m3u8 多 TS 分片时长解析与安全 Seek 优化
       await _safeSetProperty(platform, 'force-seekable', 'yes');
       await _safeSetProperty(platform, 'hls-bitrate', 'max');
-      await _safeSetProperty(platform, 'hr-seek', 'yes');
+      await _safeSetProperty(platform, 'hr-seek', 'default');
+      await _safeSetProperty(platform, 'hr-seek-framedrop', 'yes');
+      await _safeSetProperty(platform, 'demuxer-seekable-cache', 'yes');
       await _safeSetProperty(platform, 'demuxer-lavf-o', 'allowed_extensions=ALL');
+      await _safeSetProperty(
+        platform,
+        'demuxer-lavf-o-append',
+        'protocol_whitelist=file,http,https,tcp,tls,crypto,data',
+      );
     }
     await player.setRate(settings.defaultSpeed);
   }
@@ -166,6 +175,8 @@ class MpvPlayerEngine implements PlayerEngine {
     Map<String, String>? headers,
     bool autoPlay = true,
   }) async {
+    _currentFileFormat = '';
+    _formatCheckedForCurrentMedia = false;
     await player.open(
       Media(
         url,
@@ -174,6 +185,17 @@ class MpvPlayerEngine implements PlayerEngine {
       ),
       play: autoPlay,
     );
+  }
+
+  Future<void> _refreshFileFormatIfNeeded() async {
+    if (_formatCheckedForCurrentMedia) return;
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    final fmt = (await _safeGetProperty(platform, 'file-format')).toLowerCase();
+    if (fmt.isNotEmpty) {
+      _currentFileFormat = fmt;
+      _formatCheckedForCurrentMedia = true;
+    }
   }
 
   @override
@@ -186,7 +208,17 @@ class MpvPlayerEngine implements PlayerEngine {
   Future<void> playOrPause() => player.playOrPause();
 
   @override
-  Future<void> seek(Duration position) => player.seek(position);
+  Future<void> seek(Duration position) async {
+    final platform = player.platform;
+    if (platform is NativePlayer) {
+      await _refreshFileFormatIfNeeded();
+      final isHlsOrTs = _currentFileFormat.contains('hls') ||
+          _currentFileFormat.contains('mpegts');
+      // 对 HLS / MPEG-TS 使用关键帧安全 Seek，避免 hr-seek 在回拖时因 PTS 偏移过冲到后面分片
+      await _safeSetProperty(platform, 'hr-seek', isHlsOrTs ? 'no' : 'default');
+    }
+    await player.seek(position);
+  }
 
   @override
   Future<void> setVolume(double volume) =>
@@ -244,6 +276,7 @@ class MpvPlayerEngine implements PlayerEngine {
 
     final results = await Future.wait([
       _safeGetProperty(platform, 'hwdec-current'),
+      _safeGetProperty(platform, 'video-format'),
       _safeGetProperty(platform, 'video-codec'),
       _safeGetProperty(platform, 'audio-codec-name'),
       _safeGetProperty(platform, 'width'),
@@ -251,17 +284,28 @@ class MpvPlayerEngine implements PlayerEngine {
       _safeGetProperty(platform, 'estimated-vf-fps'),
       _safeGetProperty(platform, 'file-format'),
       _safeGetProperty(platform, 'playlist-count'),
+      _safeGetProperty(platform, 'video-bitrate'),
+      _safeGetProperty(platform, 'seekable'),
     ]);
+
+    String cleanVideoCodec(String format, String codec) {
+      final fmt = format.trim();
+      if (fmt.isNotEmpty) return fmt;
+      final cleaned = codec.replaceAll(RegExp(r'\s*\(\(null\)\)\s*'), ' ').trim();
+      return cleaned.isEmpty ? '-' : cleaned;
+    }
 
     return DecoderStats(
       hwdecCurrent: readOr(results[0], 'no'),
-      videoCodec: readOr(results[1], '-'),
-      audioCodec: readOr(results[2], '-'),
-      width: int.tryParse(results[3]) ?? 0,
-      height: int.tryParse(results[4]) ?? 0,
-      fps: double.tryParse(results[5]) ?? 0,
-      fileFormat: readOr(results[6], '-'),
-      playlistCount: int.tryParse(results[7]) ?? 1,
+      videoCodec: cleanVideoCodec(results[1], results[2]),
+      audioCodec: readOr(results[3], '-'),
+      width: int.tryParse(results[4]) ?? 0,
+      height: int.tryParse(results[5]) ?? 0,
+      fps: double.tryParse(results[6]) ?? 0,
+      fileFormat: readOr(results[7], '-'),
+      playlistCount: int.tryParse(results[8]) ?? 1,
+      videoBitrate: double.tryParse(results[9])?.round() ?? 0,
+      seekable: results[10].trim().toLowerCase() != 'no',
     );
   }
 

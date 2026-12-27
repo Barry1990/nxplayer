@@ -60,11 +60,61 @@ class MediaLibrary {
   });
 }
 
+class PersonInfo {
+  final String id;
+  final String name;
+  final String? role;
+  final String type;
+  final String? imageUrl;
+
+  const PersonInfo({
+    required this.id,
+    required this.name,
+    this.role,
+    this.type = 'Actor',
+    this.imageUrl,
+  });
+
+  bool get isDirector => type.toLowerCase() == 'director';
+}
+
+class MediaTechInfo {
+  final String? resolution;
+  final String? dynamicRange;
+  final String? videoCodec;
+  final String? audioLabel;
+  final String? container;
+  final int? bitrate;
+  final int? sizeBytes;
+
+  const MediaTechInfo({
+    this.resolution,
+    this.dynamicRange,
+    this.videoCodec,
+    this.audioLabel,
+    this.container,
+    this.bitrate,
+    this.sizeBytes,
+  });
+
+  List<String> get badges {
+    return [
+      if (resolution != null && resolution!.isNotEmpty) resolution!,
+      if (dynamicRange != null && dynamicRange!.isNotEmpty) dynamicRange!,
+      if (videoCodec != null && videoCodec!.isNotEmpty) videoCodec!,
+      if (audioLabel != null && audioLabel!.isNotEmpty) audioLabel!,
+      if (container != null && container!.isNotEmpty) container!,
+    ];
+  }
+}
+
 class MediaItem {
   final String id;
   final String name;
   final MediaType type;
   final String? overview;
+  final String? tagline;
+  final String? officialRating;
   final int? productionYear;
   final double? communityRating;
   final int? runTimeTicks;
@@ -72,18 +122,24 @@ class MediaItem {
   final bool played;
   final String? posterUrl;
   final String? backdropUrl;
+  final String? logoUrl;
   final String? seriesId;
   final String? seriesName;
   final String? seasonId;
   final int? parentIndexNumber;
   final int? indexNumber;
   final List<String> genres;
+  final List<String> studios;
+  final List<PersonInfo> people;
+  final MediaTechInfo? techInfo;
 
   const MediaItem({
     required this.id,
     required this.name,
     required this.type,
     this.overview,
+    this.tagline,
+    this.officialRating,
     this.productionYear,
     this.communityRating,
     this.runTimeTicks,
@@ -91,12 +147,16 @@ class MediaItem {
     this.played = false,
     this.posterUrl,
     this.backdropUrl,
+    this.logoUrl,
     this.seriesId,
     this.seriesName,
     this.seasonId,
     this.parentIndexNumber,
     this.indexNumber,
     this.genres = const [],
+    this.studios = const [],
+    this.people = const [],
+    this.techInfo,
   });
 
   /// 播放总时长

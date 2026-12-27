@@ -200,3 +200,10 @@ final episodesProvider = FutureProvider.family<List<MediaItem>,
     seasonId: args.seasonId,
   );
 });
+
+final similarItemsProvider =
+    FutureProvider.family<List<MediaItem>, String>((ref, itemId) async {
+  final provider = ref.watch(mediaServerProvider);
+  if (provider == null) return [];
+  return provider.getSimilarItems(itemId, limit: 12);
+});

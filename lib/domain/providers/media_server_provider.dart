@@ -55,6 +55,9 @@ abstract class MediaServerProvider {
     String? seasonId,
   });
 
+  /// 获取相关推荐条目
+  Future<List<MediaItem>> getSimilarItems(String itemId, {int limit = 12});
+
   /// 获取直连播放信息（Direct Play URL、音轨、内封/外挂字幕）
   Future<PlaybackInfo> getPlaybackInfo(String itemId);
 

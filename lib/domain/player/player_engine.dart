@@ -39,6 +39,8 @@ class DecoderStats {
   final double fps;
   final String fileFormat;
   final int playlistCount;
+  final int videoBitrate;
+  final bool seekable;
 
   const DecoderStats({
     this.hwdecCurrent = '检测中...',
@@ -49,6 +51,8 @@ class DecoderStats {
     this.fps = 0,
     this.fileFormat = '-',
     this.playlistCount = 1,
+    this.videoBitrate = 0,
+    this.seekable = true,
   });
 
   bool get isHardwareDecoding =>

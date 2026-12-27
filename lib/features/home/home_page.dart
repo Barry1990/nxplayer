@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/media_item.dart';
+import '../../domain/models/server_config.dart';
 import '../app_providers.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/horizontal_carousel.dart';
@@ -69,16 +70,16 @@ class HomePage extends ConsumerWidget {
                     children: [
                       const Icon(
                         Icons.cloud_off_rounded,
-                        size: 48,
+                        size: 52,
                         color: AppTheme.textSecondary,
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 14),
                       Text(
                         '加载媒体库失败\n$error',
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: AppTheme.textSecondary),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 18),
                       FilledButton.icon(
                         onPressed: () => ref.invalidate(homeFeedProvider),
                         icon: const Icon(Icons.refresh_rounded),
@@ -104,11 +105,12 @@ class HomePage extends ConsumerWidget {
                     await ref.read(homeFeedProvider.future);
                   },
                   child: ListView(
-                    padding: const EdgeInsets.only(bottom: 100),
+                    padding: const EdgeInsets.only(bottom: 108),
                     children: [
                       if (heroItems.isNotEmpty)
                         _HeroBanner(
                           items: heroItems,
+                          activeServer: activeServer,
                           onRefresh: () => ref.invalidate(homeFeedProvider),
                         )
                       else
@@ -124,10 +126,13 @@ class HomePage extends ConsumerWidget {
                           ],
                         ),
                       if (feed.resumeItems.isNotEmpty) ...[
-                        const SizedBox(height: 18),
-                        const _SectionHeader(title: '接下来观看'),
+                        const SizedBox(height: 20),
+                        const _SectionHeader(
+                          title: '接下来观看',
+                          subtitle: '从上次中断的位置无缝继续',
+                        ),
                         HorizontalCarousel(
-                          height: 224,
+                          height: 238,
                           itemCount: feed.resumeItems.length,
                           itemSpacing: 16,
                           itemBuilder: (context, index) {
@@ -148,13 +153,13 @@ class HomePage extends ConsumerWidget {
                         ),
                       ],
                       if (feed.libraries.isNotEmpty) ...[
-                        const SizedBox(height: 22),
+                        const SizedBox(height: 26),
                         const _SectionHeader(title: '媒体库'),
                         HorizontalCarousel(
-                          height: 104,
+                          height: 126,
                           itemCount: feed.libraries.length,
-                          itemSpacing: 14,
-                          scrollStep: 360,
+                          itemSpacing: 16,
+                          scrollStep: 400,
                           itemBuilder: (context, index) {
                             final lib = feed.libraries[index];
                             return _LibraryBannerCard(
@@ -174,9 +179,10 @@ class HomePage extends ConsumerWidget {
                       for (final lib in feed.libraries)
                         if ((feed.latestByLibrary[lib.id] ?? const [])
                             .isNotEmpty) ...[
-                          const SizedBox(height: 24),
+                          const SizedBox(height: 28),
                           _SectionHeader(
-                            title: '${lib.name} · 最新添加',
+                            title: lib.name,
+                            subtitle: '最近添加',
                             actionLabel: '查看全部',
                             onAction: () {
                               final encoded =
@@ -185,13 +191,13 @@ class HomePage extends ConsumerWidget {
                             },
                           ),
                           HorizontalCarousel(
-                            height: 278,
+                            height: 286,
                             itemCount: feed.latestByLibrary[lib.id]!.length,
-                            itemSpacing: 14,
+                            itemSpacing: 16,
                             itemBuilder: (context, index) {
                               final item = feed.latestByLibrary[lib.id]![index];
                               return PosterCard(
-                                width: 148,
+                                width: 152,
                                 item: item,
                                 onTap: () => context.push('/item/${item.id}'),
                               );
@@ -200,7 +206,7 @@ class HomePage extends ConsumerWidget {
                         ],
                       if (feed.libraries.isEmpty && feed.resumeItems.isEmpty)
                         const Padding(
-                          padding: EdgeInsets.all(48),
+                          padding: EdgeInsets.all(56),
                           child: Center(
                             child: Text(
                               '当前服务器暂无可浏览的媒体库',
@@ -219,9 +225,14 @@ class HomePage extends ConsumerWidget {
 
 class _HeroBanner extends StatefulWidget {
   final List<MediaItem> items;
+  final ServerConfig activeServer;
   final VoidCallback onRefresh;
 
-  const _HeroBanner({required this.items, required this.onRefresh});
+  const _HeroBanner({
+    required this.items,
+    required this.activeServer,
+    required this.onRefresh,
+  });
 
   @override
   State<_HeroBanner> createState() => _HeroBannerState();
@@ -242,12 +253,12 @@ class _HeroBannerState extends State<_HeroBanner> {
   void _startAutoPlay() {
     _autoPlayTimer?.cancel();
     if (widget.items.length <= 1) return;
-    _autoPlayTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+    _autoPlayTimer = Timer.periodic(const Duration(seconds: 7), (_) {
       if (!mounted || _hovered || !_pageController.hasClients) return;
       final next = (_currentIndex + 1) % widget.items.length;
       _pageController.animateToPage(
         next,
-        duration: const Duration(milliseconds: 520),
+        duration: const Duration(milliseconds: 620),
         curve: Curves.easeInOutCubic,
       );
     });
@@ -258,7 +269,7 @@ class _HeroBannerState extends State<_HeroBanner> {
     final wrapped = (index + widget.items.length) % widget.items.length;
     _pageController.animateToPage(
       wrapped,
-      duration: const Duration(milliseconds: 420),
+      duration: const Duration(milliseconds: 460),
       curve: Curves.easeOutCubic,
     );
   }
@@ -273,7 +284,7 @@ class _HeroBannerState extends State<_HeroBanner> {
   @override
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
-    final heroHeight = screenWidth >= 900 ? 440.0 : 340.0;
+    final heroHeight = screenWidth >= 960 ? 500.0 : 380.0;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -288,21 +299,67 @@ class _HeroBannerState extends State<_HeroBanner> {
               itemCount: widget.items.length,
               onPageChanged: (idx) => setState(() => _currentIndex = idx),
               itemBuilder: (context, index) {
-                final item = widget.items[index];
-                return _HeroSlide(item: item);
+                return _HeroSlide(
+                  item: widget.items[index],
+                  isActive: index == _currentIndex,
+                );
               },
             ),
-            // 右上角刷新悬浮按钮
+            // 顶部悬浮操作条
             Positioned(
-              top: 16,
-              right: 20,
+              top: 14,
+              left: 24,
+              right: 24,
               child: SafeArea(
                 bottom: false,
-                child: GlassIconButton(
-                  icon: Icons.refresh_rounded,
-                  tooltip: '刷新首页',
-                  size: 38,
-                  onPressed: widget.onRefresh,
+                child: Row(
+                  children: [
+                    GlassSurface(
+                      borderRadius: BorderRadius.circular(999),
+                      blur: 16,
+                      color: const Color(0x66090B10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              color: AppTheme.success,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            widget.activeServer.name,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    GlassIconButton(
+                      icon: Icons.search_rounded,
+                      tooltip: '搜索媒体库',
+                      size: 38,
+                      onPressed: () => context.go('/search'),
+                    ),
+                    const SizedBox(width: 10),
+                    GlassIconButton(
+                      icon: Icons.refresh_rounded,
+                      tooltip: '刷新首页',
+                      size: 38,
+                      onPressed: widget.onRefresh,
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -315,7 +372,7 @@ class _HeroBannerState extends State<_HeroBanner> {
                 child: Center(
                   child: GlassIconButton(
                     icon: Icons.chevron_left_rounded,
-                    size: 42,
+                    size: 44,
                     onPressed: () => _jumpTo(_currentIndex - 1),
                   ),
                 ),
@@ -327,33 +384,38 @@ class _HeroBannerState extends State<_HeroBanner> {
                 child: Center(
                   child: GlassIconButton(
                     icon: Icons.chevron_right_rounded,
-                    size: 42,
+                    size: 44,
                     onPressed: () => _jumpTo(_currentIndex + 1),
                   ),
                 ),
               ),
             ],
-            // 底部指示点
+            // 右下角进度条式指示器
             if (widget.items.length > 1)
               Positioned(
-                right: 24,
-                bottom: 22,
+                right: 28,
+                bottom: 30,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     for (var i = 0; i < widget.items.length; i++)
                       GestureDetector(
                         onTap: () => _jumpTo(i),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 220),
-                          margin: const EdgeInsets.symmetric(horizontal: 3),
-                          width: i == _currentIndex ? 22 : 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: i == _currentIndex
-                                ? AppTheme.primary
-                                : Colors.white.withValues(alpha: 0.35),
-                            borderRadius: BorderRadius.circular(999),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 3,
+                            vertical: 6,
+                          ),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 280),
+                            width: i == _currentIndex ? 28 : 10,
+                            height: 3.5,
+                            decoration: BoxDecoration(
+                              color: i == _currentIndex
+                                  ? AppTheme.primary
+                                  : Colors.white.withValues(alpha: 0.3),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
                           ),
                         ),
                       ),
@@ -369,122 +431,155 @@ class _HeroBannerState extends State<_HeroBanner> {
 
 class _HeroSlide extends StatelessWidget {
   final MediaItem item;
+  final bool isActive;
 
-  const _HeroSlide({required this.item});
+  const _HeroSlide({required this.item, required this.isActive});
 
   @override
   Widget build(BuildContext context) {
     final bgUrl = item.backdropUrl ?? item.posterUrl;
     final canPlayDirect = item.type.isPlayable;
+    final techBadges = item.techInfo?.badges.take(4).toList() ?? const [];
 
     return Stack(
       fit: StackFit.expand,
       children: [
-        if (bgUrl != null && bgUrl.isNotEmpty)
-          CachedNetworkImage(
-            imageUrl: bgUrl,
-            fit: BoxFit.cover,
-            memCacheWidth: 1280,
-            alignment: const Alignment(0, -0.2),
-            errorWidget: (_, _, _) => Container(color: AppTheme.surfaceHigh),
-          )
-        else
-          Container(color: AppTheme.surfaceHigh),
-        // 底部融入背景的渐变遮罩
+        // 柔和呼吸缩放背景
+        AnimatedScale(
+          scale: isActive ? 1.03 : 1.0,
+          duration: const Duration(seconds: 7),
+          curve: Curves.easeOut,
+          child: bgUrl != null && bgUrl.isNotEmpty
+              ? CachedNetworkImage(
+                  imageUrl: bgUrl,
+                  fit: BoxFit.cover,
+                  memCacheWidth: 1280,
+                  alignment: const Alignment(0, -0.2),
+                  errorWidget: (_, _, _) =>
+                      Container(color: AppTheme.surfaceHigh),
+                )
+              : Container(color: AppTheme.surfaceHigh),
+        ),
+        // 多段影院底部渐隐遮罩
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                Color(0x44090B10),
-                Color(0x22090B10),
-                Color(0xD9090B10),
+                Color(0x66090B10),
+                Color(0x18090B10),
+                Color(0xB8090B10),
                 AppTheme.background,
               ],
-              stops: [0.0, 0.32, 0.78, 1.0],
+              stops: [0.0, 0.34, 0.74, 1.0],
             ),
           ),
         ),
-        // 左侧增强文字可读性的渐变遮罩
+        // 左侧文字对比度渐隐遮罩
         const DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
               begin: Alignment.centerLeft,
               end: Alignment.centerRight,
               colors: [
-                Color(0xCC090B10),
-                Color(0x55090B10),
+                Color(0xE0090B10),
+                Color(0x77090B10),
                 Colors.transparent,
               ],
-              stops: [0.0, 0.45, 0.85],
+              stops: [0.0, 0.42, 0.82],
             ),
           ),
         ),
         Positioned(
-          left: 24,
-          right: 24,
-          bottom: 28,
+          left: 28,
+          right: 28,
+          bottom: 30,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 620),
+            constraints: const BoxConstraints(maxWidth: 660),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                // 优先渲染 Emby 透明 Logo PNG
+                if (item.logoUrl != null && item.logoUrl!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxHeight: 88,
+                        maxWidth: 360,
+                      ),
+                      child: CachedNetworkImage(
+                        imageUrl: item.logoUrl!,
+                        fit: BoxFit.contain,
+                        alignment: Alignment.centerLeft,
+                        memCacheWidth: 640,
+                        errorWidget: (_, _, _) => _HeroTitleText(
+                          text: item.displayTitle,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _HeroTitleText(text: item.displayTitle),
+                  ),
+                // 精炼元信息行 + 技术规格徽章
                 Wrap(
                   spacing: 8,
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    _HeroBadge(item.type.displayLabel),
-                    if (item.productionYear != null)
-                      _HeroBadge('${item.productionYear}'),
                     if (item.communityRating != null &&
                         item.communityRating! > 0)
-                      _HeroBadge(
-                        '★ ${item.communityRating!.toStringAsFixed(1)}',
-                        textColor: AppTheme.accentGold,
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.star_rounded,
+                            size: 16,
+                            color: AppTheme.accentGold,
+                          ),
+                          const SizedBox(width: 3),
+                          Text(
+                            item.communityRating!.toStringAsFixed(1),
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
                       ),
+                    if (item.productionYear != null)
+                      _MetaDotText('${item.productionYear}'),
                     if (item.duration != null)
-                      _HeroBadge(formatRuntimeMinutes(item.duration)),
+                      _MetaDotText(formatRuntimeMinutes(item.duration)),
+                    if (item.genres.isNotEmpty)
+                      _MetaDotText(item.genres.take(2).join(' / ')),
+                    for (final badge in techBadges) _TechSpecBadge(badge),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  item.displayTitle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 30,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.4,
-                    color: Colors.white,
-                    height: 1.15,
-                    shadows: [
-                      Shadow(
-                        color: Colors.black54,
-                        blurRadius: 16,
-                      ),
-                    ],
-                  ),
-                ),
-                if (item.overview != null && item.overview!.trim().isNotEmpty) ...[
-                  const SizedBox(height: 8),
+                if (item.overview != null &&
+                    item.overview!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 12),
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 520),
+                    constraints: const BoxConstraints(maxWidth: 540),
                     child: Text(
                       item.overview!.trim(),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13.5,
-                        height: 1.5,
+                        fontSize: 14,
+                        height: 1.55,
                         color: Colors.white.withValues(alpha: 0.78),
                       ),
                     ),
                   ),
                 ],
-                const SizedBox(height: 18),
+                const SizedBox(height: 20),
                 Wrap(
                   spacing: 12,
                   runSpacing: 10,
@@ -494,7 +589,7 @@ class _HeroSlide extends StatelessWidget {
                       icon: Icons.play_arrow_rounded,
                       label: canPlayDirect && item.shouldResume
                           ? '继续播放 ${formatDuration(item.playbackPosition)}'
-                          : (canPlayDirect ? '立即播放' : '进入选集'),
+                          : (canPlayDirect ? '立即播放' : '查看选集'),
                       onPressed: () {
                         if (canPlayDirect) {
                           context.push(
@@ -513,7 +608,7 @@ class _HeroSlide extends StatelessWidget {
                     ),
                     GlassPillButton(
                       icon: Icons.info_outline_rounded,
-                      label: '详情',
+                      label: '更多信息',
                       onPressed: () => context.push('/item/${item.id}'),
                     ),
                   ],
@@ -527,30 +622,85 @@ class _HeroSlide extends StatelessWidget {
   }
 }
 
-class _HeroBadge extends StatelessWidget {
+class _HeroTitleText extends StatelessWidget {
   final String text;
-  final Color? textColor;
 
-  const _HeroBadge(this.text, {this.textColor});
+  const _HeroTitleText({required this.text});
 
   @override
   Widget build(BuildContext context) {
+    return Text(
+      text,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontSize: 34,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.6,
+        color: Colors.white,
+        height: 1.12,
+        shadows: [
+          Shadow(
+            color: Color(0xAA000000),
+            blurRadius: 20,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MetaDotText extends StatelessWidget {
+  final String text;
+
+  const _MetaDotText(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      '•  $text',
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+        color: Colors.white.withValues(alpha: 0.85),
+      ),
+    );
+  }
+}
+
+class _TechSpecBadge extends StatelessWidget {
+  final String label;
+
+  const _TechSpecBadge(this.label);
+
+  @override
+  Widget build(BuildContext context) {
+    final isPremium = label == '4K' ||
+        label == 'Dolby Vision' ||
+        label.startsWith('HDR') ||
+        label == 'Atmos';
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.45),
-        borderRadius: BorderRadius.circular(999),
+        color: isPremium
+            ? AppTheme.primary.withValues(alpha: 0.16)
+            : Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(5),
         border: Border.all(
-          color: Colors.white.withValues(alpha: 0.16),
-          width: 0.7,
+          color: isPremium
+              ? AppTheme.primary.withValues(alpha: 0.65)
+              : Colors.white.withValues(alpha: 0.24),
+          width: 0.8,
         ),
       ),
       child: Text(
-        text,
+        label,
         style: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w600,
-          color: textColor ?? Colors.white.withValues(alpha: 0.9),
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.3,
+          color: isPremium ? AppTheme.primarySoft : Colors.white.withValues(alpha: 0.9),
         ),
       ),
     );
@@ -576,10 +726,10 @@ class _LibraryBannerCardState extends State<_LibraryBannerCard> {
   bool _hovered = false;
 
   static const _palettes = [
-    [Color(0xFF3A1F14), Color(0xFF1A1214)],
-    [Color(0xFF16273B), Color(0xFF10151F)],
-    [Color(0xFF281A38), Color(0xFF12121D)],
-    [Color(0xFF14302A), Color(0xFF101818)],
+    [Color(0xFF422114), Color(0xFF151218)],
+    [Color(0xFF162C44), Color(0xFF0E131D)],
+    [Color(0xFF2E1B42), Color(0xFF11121D)],
+    [Color(0xFF14352E), Color(0xFF0F1718)],
   ];
 
   IconData _libraryIcon(String collectionType) {
@@ -600,6 +750,7 @@ class _LibraryBannerCardState extends State<_LibraryBannerCard> {
   @override
   Widget build(BuildContext context) {
     final palette = _palettes[widget.index % _palettes.length];
+    final imageUrl = widget.library.imageUrl;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -608,69 +759,115 @@ class _LibraryBannerCardState extends State<_LibraryBannerCard> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedScale(
-          scale: _hovered ? 1.03 : 1.0,
+          scale: _hovered ? 1.035 : 1.0,
           duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
-            width: 196,
+            width: 224,
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: palette,
               ),
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(
                 color: _hovered
-                    ? AppTheme.primary.withValues(alpha: 0.75)
+                    ? AppTheme.primary.withValues(alpha: 0.85)
                     : AppTheme.border,
-                width: _hovered ? 1.4 : 0.8,
+                width: _hovered ? 1.5 : 0.8,
               ),
+              boxShadow: _hovered
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.5),
+                        blurRadius: 18,
+                        offset: const Offset(0, 8),
+                      ),
+                    ]
+                  : const [],
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(15),
+              borderRadius: BorderRadius.circular(17),
               child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  Positioned(
-                    right: -12,
-                    bottom: -14,
-                    child: Icon(
-                      _libraryIcon(widget.library.collectionType),
-                      size: 82,
-                      color: Colors.white.withValues(alpha: 0.08),
+                  if (imageUrl != null && imageUrl.isNotEmpty)
+                    CachedNetworkImage(
+                      imageUrl: imageUrl,
+                      fit: BoxFit.cover,
+                      memCacheWidth: 480,
+                      errorWidget: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  // 柔和渐变遮罩确保文字与图标高可读性
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: imageUrl != null && imageUrl.isNotEmpty
+                            ? [
+                                const Color(0x33090B10),
+                                const Color(0xCC090B10),
+                              ]
+                            : [
+                                Colors.transparent,
+                                const Color(0x44000000),
+                              ],
+                      ),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  if (imageUrl == null || imageUrl.isEmpty)
+                    Positioned(
+                      right: -10,
+                      bottom: -14,
+                      child: Icon(
+                        _libraryIcon(widget.library.collectionType),
+                        size: 92,
+                        color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                    ),
+                  Positioned(
+                    top: 12,
+                    right: 12,
+                    child: GlassSurface(
+                      borderRadius: BorderRadius.circular(999),
+                      blur: 10,
+                      color: const Color(0x66090B10),
+                      padding: const EdgeInsets.all(6),
+                      child: Icon(
+                        _libraryIcon(widget.library.collectionType),
+                        color: AppTheme.primarySoft,
+                        size: 16,
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 16,
+                    right: 14,
+                    bottom: 14,
+                    child: Row(
                       children: [
-                        Icon(
-                          _libraryIcon(widget.library.collectionType),
-                          color: AppTheme.primarySoft,
-                          size: 26,
+                        Expanded(
+                          child: Text(
+                            widget.library.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                              shadows: [
+                                Shadow(color: Colors.black54, blurRadius: 8),
+                              ],
+                            ),
+                          ),
                         ),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                widget.library.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                            Icon(
-                              Icons.arrow_forward_ios_rounded,
-                              size: 12,
-                              color: Colors.white.withValues(alpha: 0.55),
-                            ),
-                          ],
+                        Icon(
+                          Icons.arrow_forward_ios_rounded,
+                          size: 12,
+                          color: Colors.white.withValues(alpha: 0.7),
                         ),
                       ],
                     ),
@@ -687,11 +884,13 @@ class _LibraryBannerCardState extends State<_LibraryBannerCard> {
 
 class _SectionHeader extends StatelessWidget {
   final String title;
+  final String? subtitle;
   final String? actionLabel;
   final VoidCallback? onAction;
 
   const _SectionHeader({
     required this.title,
+    this.subtitle,
     this.actionLabel,
     this.onAction,
   });
@@ -699,27 +898,48 @@ class _SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 16, 12),
+      padding: const EdgeInsets.fromLTRB(24, 4, 18, 14),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Container(
-            width: 4,
-            height: 17,
-            margin: const EdgeInsets.only(right: 10),
-            decoration: BoxDecoration(
-              gradient: AppTheme.brandGradient,
-              borderRadius: BorderRadius.circular(99),
-            ),
-          ),
           Expanded(
-            child: Text(
-              title,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.textPrimary,
-                letterSpacing: -0.2,
-              ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: 4,
+                  height: 18,
+                  margin: const EdgeInsets.only(right: 10),
+                  decoration: BoxDecoration(
+                    gradient: AppTheme.brandGradient,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.textPrimary,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                ),
+                if (subtitle != null && subtitle!.isNotEmpty) ...[
+                  const SizedBox(width: 10),
+                  Text(
+                    subtitle!,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: AppTheme.textSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
           if (actionLabel != null && onAction != null)

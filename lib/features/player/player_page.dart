@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../data/player_mpv/hls_manifest_normalizer.dart';
 import '../../data/player_mpv/mpv_player_engine.dart';
 import '../../domain/models/media_item.dart';
 import '../../domain/models/playback_info.dart';
@@ -55,6 +56,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   final FocusNode _focusNode = FocusNode();
 
   late final MpvPlayerEngine _engine;
+  final HlsManifestNormalizer _hlsNormalizer = HlsManifestNormalizer();
+  NormalizedHlsResult? _activeHlsResult;
   MediaServerProvider? _serverProvider;
 
   late String _currentItemId;
@@ -105,6 +108,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   Timer? _hideControlsTimer;
   Timer? _progressReportTimer;
   Timer? _hudTimer;
+  DateTime? _seekLockUntil;
   bool _stoppedReported = false;
 
   @override
@@ -144,7 +148,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         if (mounted) setState(() => _isBuffering = buffering);
       }),
       _engine.positionStream.listen((pos) {
-        if (mounted && !_isDraggingSeek && !_isGestureSeeking) {
+        final locked = _seekLockUntil != null &&
+            DateTime.now().isBefore(_seekLockUntil!);
+        if (mounted && !_isDraggingSeek && !_isGestureSeeking && !locked) {
           setState(() => _position = pos);
         }
       }),
@@ -214,8 +220,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     return (idx >= 0 && idx < _episodes.length - 1) ? _episodes[idx + 1] : null;
   }
 
+  void _cleanupHlsTemp() {
+    final prev = _activeHlsResult;
+    _activeHlsResult = null;
+    if (prev != null) {
+      unawaited(prev.cleanup());
+    }
+  }
+
   Future<void> _switchToEpisode(MediaItem episode) async {
     _reportStoppedOnce();
+    _cleanupHlsTemp();
     _progressReportTimer?.cancel();
 
     setState(() {
@@ -277,8 +292,21 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           ? Duration(microseconds: startTicks ~/ 10)
           : Duration.zero;
 
-      await _engine.open(
+      final hlsResult = await _hlsNormalizer.prepareIfHls(
         url: source.directPlayUrl,
+        headers: provider.playbackHeaders,
+        container: source.container,
+        sizeBytes: source.sizeBytes,
+      );
+      if (!mounted || itemId != _currentItemId) {
+        unawaited(hlsResult?.cleanup());
+        return;
+      }
+      _cleanupHlsTemp();
+      _activeHlsResult = hlsResult;
+
+      await _engine.open(
+        url: hlsResult?.localFilePath ?? source.directPlayUrl,
         startPosition: startPosition,
         headers: provider.playbackHeaders,
         autoPlay: true,
@@ -445,10 +473,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     return target;
   }
 
+  void _performSeek(Duration target) {
+    _seekLockUntil = DateTime.now().add(const Duration(milliseconds: 450));
+    _engine.seek(target);
+    setState(() => _position = target);
+  }
+
   void _seekRelative(int seconds, {Alignment? feedbackAlignment}) {
     final clamped = _clampPosition(_position + Duration(seconds: seconds));
-    _engine.seek(clamped);
-    setState(() => _position = clamped);
+    _performSeek(clamped);
     _showFeedback(
       seconds < 0 ? '快退 ${seconds.abs()} 秒' : '快进 $seconds 秒',
       icon: seconds < 0
@@ -537,11 +570,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   void _handleHorizontalDragEnd(DragEndDetails details) {
     if (!_isGestureSeeking) return;
     final target = _gestureSeekTargetPos;
-    _engine.seek(target);
-    setState(() {
-      _isGestureSeeking = false;
-      _position = target;
-    });
+    setState(() => _isGestureSeeking = false);
+    _performSeek(target);
     _scheduleHideControls();
   }
 
@@ -922,6 +952,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   @override
   void dispose() {
     _reportStoppedOnce();
+    _cleanupHlsTemp();
     _hideControlsTimer?.cancel();
     _progressReportTimer?.cancel();
     _hudTimer?.cancel();
@@ -1153,6 +1184,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                             child: _DecoderHudOverlay(
                               stats: _decoderStats,
                               source: _activeSource,
+                              mpvDuration: _duration,
+                              metaDuration: _activeSource?.duration ??
+                                  _currentItem?.duration,
                             ),
                           ),
                         // 悬浮毛玻璃控制层
@@ -1290,11 +1324,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                                                       final target = Duration(
                                                         milliseconds: v.round(),
                                                       );
-                                                      _engine.seek(target);
                                                       setState(() {
                                                         _isDraggingSeek = false;
-                                                        _position = target;
                                                       });
+                                                      _performSeek(target);
                                                       _scheduleHideControls();
                                                     },
                                                   ),
@@ -1489,14 +1522,24 @@ class _PlayerActionButton extends StatelessWidget {
 class _DecoderHudOverlay extends StatelessWidget {
   final DecoderStats stats;
   final MediaSourceInfo? source;
+  final Duration mpvDuration;
+  final Duration? metaDuration;
 
-  const _DecoderHudOverlay({required this.stats, required this.source});
+  const _DecoderHudOverlay({
+    required this.stats,
+    required this.source,
+    required this.mpvDuration,
+    required this.metaDuration,
+  });
 
   @override
   Widget build(BuildContext context) {
     final isHw = stats.isHardwareDecoding;
-    final bitrate = formatBitrate(source?.bitrate);
-    final size = formatBytes(source?.sizeBytes);
+    final effectiveBitrate =
+        stats.videoBitrate > 0 ? stats.videoBitrate : source?.bitrate;
+    final bitrate = formatBitrate(effectiveBitrate);
+    final sizeBytes = source?.sizeBytes ?? 0;
+    final size = sizeBytes >= 1024 * 1024 ? formatBytes(sizeBytes) : '';
 
     return GlassSurface(
       borderRadius: BorderRadius.circular(14),
@@ -1536,6 +1579,15 @@ class _DecoderHudOverlay extends StatelessWidget {
               ],
             ),
             Text('封装格式: ${stats.fileFormat}'),
+            Text(
+              '可跳转: ${stats.seekable ? '是' : '否'}',
+              style: TextStyle(
+                color: stats.seekable ? Colors.white : AppTheme.accentGold,
+              ),
+            ),
+            Text('mpv 时长: ${formatDuration(mpvDuration)}'),
+            if (metaDuration != null && metaDuration! > Duration.zero)
+              Text('Emby 时长: ${formatDuration(metaDuration!)}'),
             if (stats.playlistCount > 1)
               Text(
                 '分片播放列表: ${stats.playlistCount} 段',

@@ -14,7 +14,7 @@ class EmbyProvider implements MediaServerProvider {
   static const String clientName = 'nxplayer';
   static const String clientVersion = '0.1.0';
   static const String _defaultFields =
-      'Overview,ProductionYear,CommunityRating,Genres,PrimaryImageAspectRatio,UserData,RunTimeTicks';
+      'Overview,ProductionYear,CommunityRating,Genres,PrimaryImageAspectRatio,UserData,RunTimeTicks,Taglines,OfficialRating,Studios,MediaSources';
 
   @override
   final ServerConfig config;
@@ -414,6 +414,29 @@ class EmbyProvider implements MediaServerProvider {
   }
 
   @override
+  Future<List<MediaItem>> getSimilarItems(String itemId, {int limit = 12}) async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        _endpoint('/Items/$itemId/Similar'),
+        queryParameters: {
+          'UserId': config.userId,
+          'Limit': limit,
+          'Fields': _defaultFields,
+          'ImageTypeLimit': 1,
+        },
+        options: _authOptions(),
+      );
+      final items = response.data?['Items'] as List<dynamic>? ?? [];
+      return items
+          .whereType<Map<String, dynamic>>()
+          .map(parseMediaItem)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
   Future<MediaItem> getItemDetail(String itemId) async {
     final response = await _dio.get<Map<String, dynamic>>(
       _endpoint('/Users/${config.userId}/Items/$itemId'),
@@ -632,13 +655,68 @@ class EmbyProvider implements MediaServerProvider {
       );
     }
 
+    String? logoUrl;
+    if (id.isNotEmpty && imageTags.containsKey('Logo')) {
+      logoUrl = _buildImageUrl(itemId: id, type: 'Logo', maxWidth: 640, quality: 90);
+    } else if (seriesId != null &&
+        seriesId.isNotEmpty &&
+        json['ParentLogoImageTag'] != null) {
+      logoUrl =
+          _buildImageUrl(itemId: seriesId, type: 'Logo', maxWidth: 640, quality: 90);
+    } else if (json['ParentLogoItemId'] is String &&
+        (json['ParentLogoItemId'] as String).isNotEmpty) {
+      logoUrl = _buildImageUrl(
+        itemId: json['ParentLogoItemId'] as String,
+        type: 'Logo',
+        maxWidth: 640,
+        quality: 90,
+      );
+    }
+
     final genresRaw = json['Genres'] as List<dynamic>? ?? [];
+    final taglinesRaw = json['Taglines'] as List<dynamic>? ?? [];
+    final tagline = taglinesRaw.whereType<String>().firstWhere(
+          (t) => t.trim().isNotEmpty,
+          orElse: () => '',
+        );
+
+    final studiosRaw = json['Studios'] as List<dynamic>? ?? [];
+    final studios = studiosRaw
+        .map((e) => e is Map<String, dynamic> ? e['Name'] as String? : e as String?)
+        .whereType<String>()
+        .where((s) => s.trim().isNotEmpty)
+        .toList();
+
+    final peopleRaw = json['People'] as List<dynamic>? ?? [];
+    final people = peopleRaw
+        .whereType<Map<String, dynamic>>()
+        .take(20)
+        .map((p) {
+          final pid = p['Id'] as String? ?? '';
+          final hasImg = p['PrimaryImageTag'] is String &&
+              (p['PrimaryImageTag'] as String).isNotEmpty;
+          return PersonInfo(
+            id: pid,
+            name: p['Name'] as String? ?? '',
+            role: p['Role'] as String?,
+            type: p['Type'] as String? ?? 'Actor',
+            imageUrl: hasImg && pid.isNotEmpty
+                ? _buildImageUrl(itemId: pid, type: 'Primary', maxWidth: 240)
+                : null,
+          );
+        })
+        .where((p) => p.name.trim().isNotEmpty)
+        .toList();
+
+    final techInfo = _parseMediaTechInfo(json);
 
     return MediaItem(
       id: id,
       name: json['Name'] as String? ?? '未知标题',
       type: type,
       overview: json['Overview'] as String?,
+      tagline: tagline.isEmpty ? null : tagline,
+      officialRating: json['OfficialRating'] as String?,
       productionYear: json['ProductionYear'] as int?,
       communityRating: (json['CommunityRating'] as num?)?.toDouble(),
       runTimeTicks: json['RunTimeTicks'] as int?,
@@ -646,12 +724,118 @@ class EmbyProvider implements MediaServerProvider {
       played: userData['Played'] as bool? ?? false,
       posterUrl: posterUrl,
       backdropUrl: backdropUrl,
+      logoUrl: logoUrl,
       seriesId: seriesId,
       seriesName: json['SeriesName'] as String?,
       seasonId: json['SeasonId'] as String?,
       parentIndexNumber: json['ParentIndexNumber'] as int?,
       indexNumber: json['IndexNumber'] as int?,
       genres: genresRaw.whereType<String>().toList(),
+      studios: studios,
+      people: people,
+      techInfo: techInfo,
+    );
+  }
+
+  MediaTechInfo? _parseMediaTechInfo(Map<String, dynamic> json) {
+    final sources = json['MediaSources'] as List<dynamic>? ?? [];
+    final firstSource = sources.whereType<Map<String, dynamic>>().firstOrNull;
+    if (firstSource == null) return null;
+
+    final streams = (firstSource['MediaStreams'] as List<dynamic>? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    final videoStream = streams.where((s) => s['Type'] == 'Video').firstOrNull;
+    final audioStream = streams
+            .where((s) => s['Type'] == 'Audio' && s['IsDefault'] == true)
+            .firstOrNull ??
+        streams.where((s) => s['Type'] == 'Audio').firstOrNull;
+
+    String? resolution;
+    String? dynamicRange;
+    String? videoCodec;
+    if (videoStream != null) {
+      final width = videoStream['Width'] as int? ?? 0;
+      final height = videoStream['Height'] as int? ?? 0;
+      if (width >= 3600 || height >= 2000) {
+        resolution = '4K';
+      } else if (width >= 1800 || height >= 1000) {
+        resolution = '1080P';
+      } else if (width >= 1200 || height >= 700) {
+        resolution = '720P';
+      }
+
+      final rangeRaw = [
+        videoStream['VideoRange'] as String? ?? '',
+        videoStream['VideoRangeType'] as String? ?? '',
+        videoStream['DisplayTitle'] as String? ?? '',
+      ].join(' ').toLowerCase();
+      if (rangeRaw.contains('dolby vision') || rangeRaw.contains('dovi')) {
+        dynamicRange = 'Dolby Vision';
+      } else if (rangeRaw.contains('hdr10+')) {
+        dynamicRange = 'HDR10+';
+      } else if (rangeRaw.contains('hdr10')) {
+        dynamicRange = 'HDR10';
+      } else if (rangeRaw.contains('hlg')) {
+        dynamicRange = 'HLG';
+      } else if (rangeRaw.contains('hdr')) {
+        dynamicRange = 'HDR';
+      }
+
+      final vCodec = (videoStream['Codec'] as String? ?? '').toLowerCase();
+      if (vCodec == 'hevc' || vCodec == 'h265') {
+        videoCodec = 'HEVC';
+      } else if (vCodec == 'h264' || vCodec == 'avc') {
+        videoCodec = 'H.264';
+      } else if (vCodec.isNotEmpty) {
+        videoCodec = vCodec.toUpperCase();
+      }
+    }
+
+    String? audioLabel;
+    if (audioStream != null) {
+      final aTitle = (audioStream['DisplayTitle'] as String? ?? '').toLowerCase();
+      final aCodec = (audioStream['Codec'] as String? ?? '').toLowerCase();
+      final channels = audioStream['Channels'] as int? ?? 0;
+      String codecName;
+      if (aTitle.contains('atmos')) {
+        codecName = 'Atmos';
+      } else if (aCodec == 'truehd') {
+        codecName = 'TrueHD';
+      } else if (aCodec == 'dts' || aCodec == 'dca') {
+        codecName = 'DTS';
+      } else if (aCodec == 'eac3') {
+        codecName = 'DD+';
+      } else if (aCodec == 'ac3') {
+        codecName = 'DD';
+      } else if (aCodec.isNotEmpty) {
+        codecName = aCodec.toUpperCase();
+      } else {
+        codecName = '';
+      }
+      final chLabel = channels >= 8
+          ? '7.1'
+          : (channels >= 6 ? '5.1' : (channels == 2 ? '2.0' : ''));
+      if (codecName.isNotEmpty && chLabel.isNotEmpty && codecName != 'Atmos') {
+        audioLabel = '$codecName $chLabel';
+      } else if (codecName.isNotEmpty) {
+        audioLabel = codecName;
+      } else if (chLabel.isNotEmpty) {
+        audioLabel = chLabel;
+      }
+    }
+
+    final containerRaw = (firstSource['Container'] as String? ?? '').split(',').first.trim();
+    final container = containerRaw.isEmpty ? null : containerRaw.toUpperCase();
+
+    return MediaTechInfo(
+      resolution: resolution,
+      dynamicRange: dynamicRange,
+      videoCodec: videoCodec,
+      audioLabel: audioLabel,
+      container: container,
+      bitrate: firstSource['Bitrate'] as int?,
+      sizeBytes: firstSource['Size'] as int?,
     );
   }
 

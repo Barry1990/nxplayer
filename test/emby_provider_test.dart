@@ -322,5 +322,69 @@ void main() {
       expect(uri.path, '/emby/Videos/item-hls-2/master.m3u8');
       expect(uri.queryParameters['api_key'], 'tok123');
     });
+
+    test('parseMediaItem extracts logoUrl, tagline, studios, people, and techInfo badges', () {
+      final item = provider.parseMediaItem({
+        'Id': 'm-4k',
+        'Name': 'Dune: Part Two',
+        'Type': 'Movie',
+        'Taglines': ['Long live the fighters.'],
+        'OfficialRating': 'PG-13',
+        'Studios': [
+          {'Name': 'Legendary Pictures'},
+          {'Name': 'Warner Bros.'},
+        ],
+        'ImageTags': {
+          'Primary': 'p1',
+          'Logo': 'l1',
+        },
+        'People': [
+          {
+            'Id': 'person-1',
+            'Name': 'Denis Villeneuve',
+            'Type': 'Director',
+            'PrimaryImageTag': 'img1',
+          },
+          {
+            'Id': 'person-2',
+            'Name': 'Timothée Chalamet',
+            'Role': 'Paul Atreides',
+            'Type': 'Actor',
+          },
+        ],
+        'MediaSources': [
+          {
+            'Container': 'mkv',
+            'Bitrate': 68000000,
+            'Size': 42000000000,
+            'MediaStreams': [
+              {
+                'Type': 'Video',
+                'Width': 3840,
+                'Height': 2160,
+                'Codec': 'hevc',
+                'VideoRangeType': 'HDR10',
+              },
+              {
+                'Type': 'Audio',
+                'Codec': 'dts',
+                'Channels': 6,
+                'IsDefault': true,
+              },
+            ],
+          }
+        ],
+      });
+
+      expect(item.logoUrl, contains('/Items/m-4k/Images/Logo'));
+      expect(item.tagline, 'Long live the fighters.');
+      expect(item.officialRating, 'PG-13');
+      expect(item.studios, ['Legendary Pictures', 'Warner Bros.']);
+      expect(item.people.length, 2);
+      expect(item.people.first.isDirector, isTrue);
+      expect(item.people.first.imageUrl, contains('/Items/person-1/Images/Primary'));
+      expect(item.people.last.role, 'Paul Atreides');
+      expect(item.techInfo?.badges, ['4K', 'HDR10', 'HEVC', 'DTS 5.1', 'MKV']);
+    });
   });
 }
