@@ -84,7 +84,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
             child: TextField(
               controller: _controller,
               enabled: hasServer,
@@ -92,7 +92,23 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               onSubmitted: _runSearch,
               decoration: InputDecoration(
                 hintText: hasServer ? '搜索电影、剧集或单集...' : '请先在服务器页连接 Emby',
-                prefixIcon: const Icon(Icons.search_rounded),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  color: AppTheme.primary,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  borderSide: const BorderSide(color: AppTheme.border),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  borderSide: const BorderSide(color: AppTheme.border),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  borderSide:
+                      const BorderSide(color: AppTheme.primary, width: 1.4),
+                ),
                 suffixIcon: _controller.text.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear_rounded),
@@ -138,12 +154,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                           .floor()
                                           .clamp(2, 8);
                                   return GridView.builder(
-                                    padding: const EdgeInsets.all(16),
+                                    padding: const EdgeInsets.fromLTRB(
+                                      20,
+                                      8,
+                                      20,
+                                      96,
+                                    ),
                                     gridDelegate:
                                         SliverGridDelegateWithFixedCrossAxisCount(
                                       crossAxisCount: crossAxisCount,
-                                      crossAxisSpacing: 14,
-                                      mainAxisSpacing: 16,
+                                      crossAxisSpacing: 16,
+                                      mainAxisSpacing: 20,
                                       childAspectRatio: 0.52,
                                     ),
                                     itemCount: _results.length,

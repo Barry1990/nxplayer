@@ -127,7 +127,7 @@ class ServerListPage extends ConsumerWidget {
               ),
             )
           : ListView.separated(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 96),
               itemCount: servers.length,
               separatorBuilder: (_, _) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
@@ -136,10 +136,10 @@ class ServerListPage extends ConsumerWidget {
 
                 return Card(
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(16),
                     side: BorderSide(
                       color: isActive ? AppTheme.primary : AppTheme.border,
-                      width: isActive ? 1.4 : 0.6,
+                      width: isActive ? 1.4 : 0.8,
                     ),
                   ),
                   child: ListTile(

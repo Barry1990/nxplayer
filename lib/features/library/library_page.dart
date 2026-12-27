@@ -170,12 +170,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                               (constraints.maxWidth / 155).floor().clamp(2, 8);
                           return GridView.builder(
                             controller: _scrollController,
-                            padding: const EdgeInsets.all(16),
+                            padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
                             gridDelegate:
                                 SliverGridDelegateWithFixedCrossAxisCount(
                               crossAxisCount: crossAxisCount,
-                              crossAxisSpacing: 14,
-                              mainAxisSpacing: 16,
+                              crossAxisSpacing: 16,
+                              mainAxisSpacing: 20,
                               childAspectRatio: 0.52,
                             ),
                             itemCount: _items.length + (_loadingMore ? 1 : 0),
