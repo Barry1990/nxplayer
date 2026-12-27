@@ -146,11 +146,11 @@ class MpvPlayerEngine implements PlayerEngine {
       await _safeSetProperty(platform, 'hr-seek', 'default');
       await _safeSetProperty(platform, 'hr-seek-framedrop', 'yes');
       await _safeSetProperty(platform, 'demuxer-seekable-cache', 'yes');
-      await _safeSetProperty(platform, 'demuxer-lavf-o', 'allowed_extensions=ALL');
+      const whitelist = 'file,http,https,tcp,tls,crypto,data';
       await _safeSetProperty(
         platform,
-        'demuxer-lavf-o-append',
-        'protocol_whitelist=file,http,https,tcp,tls,crypto,data',
+        'demuxer-lavf-o',
+        'allowed_extensions=ALL,protocol_whitelist=%${whitelist.length}%$whitelist',
       );
     }
     await player.setRate(settings.defaultSpeed);
@@ -174,9 +174,21 @@ class MpvPlayerEngine implements PlayerEngine {
     Duration startPosition = Duration.zero,
     Map<String, String>? headers,
     bool autoPlay = true,
+    bool forceHlsDemuxer = false,
   }) async {
-    _currentFileFormat = '';
-    _formatCheckedForCurrentMedia = false;
+    _currentFileFormat = forceHlsDemuxer ? 'hls' : '';
+    _formatCheckedForCurrentMedia = forceHlsDemuxer;
+    final platform = player.platform;
+    if (platform is NativePlayer) {
+      if (forceHlsDemuxer) {
+        // 强制走 FFmpeg HLS 点播解复用器，禁止 mpv 内置 M3U 解析器将分片拆成多段 playlist
+        await _safeSetProperty(platform, 'demuxer', 'lavf');
+        await _safeSetProperty(platform, 'demuxer-lavf-format', 'hls');
+      } else {
+        await _safeSetProperty(platform, 'demuxer', '');
+        await _safeSetProperty(platform, 'demuxer-lavf-format', '');
+      }
+    }
     await player.open(
       Media(
         url,

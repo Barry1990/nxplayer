@@ -89,6 +89,7 @@ abstract class PlayerEngine {
     Duration startPosition = Duration.zero,
     Map<String, String>? headers,
     bool autoPlay = true,
+    bool forceHlsDemuxer = false,
   });
 
   Future<void> play();

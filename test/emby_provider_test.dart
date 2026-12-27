@@ -323,6 +323,25 @@ void main() {
       expect(uri.queryParameters['api_key'], 'tok123');
     });
 
+    test('parsePlaybackInfo prefers TranscodingUrl for hls container even when DirectStreamUrl exists', () {
+      final info = provider.parsePlaybackInfo('item-hls-3', {
+        'PlaySessionId': 'sess-hls-3',
+        'MediaSources': [
+          {
+            'Id': 'src-hls-3',
+            'Container': 'hls',
+            'SupportsDirectPlay': true,
+            'DirectStreamUrl': '/emby/Videos/item-hls-3/stream?static=true',
+            'TranscodingUrl': '/emby/Videos/item-hls-3/master.m3u8?MediaSourceId=src-hls-3&PlaySessionId=sess-hls-3',
+          }
+        ],
+      });
+
+      final uri = Uri.parse(info.primarySource!.directPlayUrl);
+      expect(uri.path, '/emby/Videos/item-hls-3/master.m3u8');
+      expect(uri.queryParameters['api_key'], 'tok123');
+    });
+
     test('parseMediaItem extracts logoUrl, tagline, studios, people, and techInfo badges', () {
       final item = provider.parseMediaItem({
         'Id': 'm-4k',

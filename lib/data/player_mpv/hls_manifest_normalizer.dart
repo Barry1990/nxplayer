@@ -178,6 +178,12 @@ class HlsManifestNormalizer {
         .replaceFirst('\uFEFF', '')
         .split(RegExp(r'\r?\n'));
 
+    final hasVersion = rawLines.any(
+      (l) => l.trimLeft().startsWith('#EXT-X-VERSION:'),
+    );
+    final hasTargetDuration = rawLines.any(
+      (l) => l.trimLeft().startsWith('#EXT-X-TARGETDURATION:'),
+    );
     final hasPlaylistType = rawLines.any(
       (l) => l.trimLeft().startsWith('#EXT-X-PLAYLIST-TYPE:'),
     );
@@ -185,8 +191,30 @@ class HlsManifestNormalizer {
       (l) => l.trim() == '#EXT-X-ENDLIST',
     );
 
+    // 扫描所有 #EXTINF 计算最大分片时长，确保缺失 TARGETDURATION 时可正确补全
+    double maxExtInf = 0;
+    final extInfRegex = RegExp(r'^#EXTINF:([0-9]+(?:\.[0-9]+)?)');
+    for (final rawLine in rawLines) {
+      final m = extInfRegex.firstMatch(rawLine.trim());
+      if (m != null) {
+        final sec = double.tryParse(m.group(1) ?? '') ?? 0;
+        if (sec > maxExtInf) maxExtInf = sec;
+      }
+    }
+    final computedTargetDuration = maxExtInf.ceil() < 10 ? 10 : maxExtInf.ceil();
+
     final out = <String>[];
-    var injectedVodType = hasPlaylistType;
+    var injectedHeaderExtras = false;
+
+    void injectMissingHeaders() {
+      if (injectedHeaderExtras) return;
+      injectedHeaderExtras = true;
+      if (!hasVersion) out.add('#EXT-X-VERSION:3');
+      if (!hasTargetDuration) {
+        out.add('#EXT-X-TARGETDURATION:$computedTargetDuration');
+      }
+      if (!hasPlaylistType) out.add('#EXT-X-PLAYLIST-TYPE:VOD');
+    }
 
     for (final rawLine in rawLines) {
       final line = rawLine.trim();
@@ -204,9 +232,8 @@ class HlsManifestNormalizer {
 
       if (line.startsWith('#')) {
         out.add(line);
-        if (!injectedVodType && line == '#EXTM3U') {
-          out.add('#EXT-X-PLAYLIST-TYPE:VOD');
-          injectedVodType = true;
+        if (line == '#EXTM3U') {
+          injectMissingHeaders();
         }
         continue;
       }
@@ -215,12 +242,16 @@ class HlsManifestNormalizer {
       out.add(_resolveSegmentUri(line, baseUri));
     }
 
-    if (!injectedVodType) {
+    if (!injectedHeaderExtras) {
+      final insertExtras = <String>[
+        if (!hasVersion) '#EXT-X-VERSION:3',
+        if (!hasTargetDuration) '#EXT-X-TARGETDURATION:$computedTargetDuration',
+        if (!hasPlaylistType) '#EXT-X-PLAYLIST-TYPE:VOD',
+      ];
       if (out.isNotEmpty && out.first == '#EXTM3U') {
-        out.insert(1, '#EXT-X-PLAYLIST-TYPE:VOD');
+        out.insertAll(1, insertExtras);
       } else {
-        out.insert(0, '#EXTM3U');
-        out.insert(1, '#EXT-X-PLAYLIST-TYPE:VOD');
+        out.insertAll(0, ['#EXTM3U', ...insertExtras]);
       }
     }
 

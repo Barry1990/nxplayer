@@ -222,14 +222,33 @@ class EmbyProvider implements MediaServerProvider {
     }
   }
 
-  /// 客户端支持几乎所有主流格式，告知 Emby 优先走 Direct Play
+  /// 客户端对单文件容器 100% 走 Direct Play；
+  /// 排除 hls/m3u8，让 Emby 对本地 m3u8 走纯流拷贝 VOD HLS 封装并重建连续时间戳。
   Map<String, dynamic> _buildDirectPlayDeviceProfile() {
     return {
       'MaxStreamingBitrate': 140000000,
       'MaxStaticBitrate': 140000000,
       'DirectPlayProfiles': [
-        {'Type': 'Video'},
+        {
+          'Container':
+              'mkv,mp4,m4v,mov,avi,webm,flv,wmv,ts,m2ts,mpg,mpeg,ogv,3gp,asf',
+          'Type': 'Video',
+        },
         {'Type': 'Audio'},
+      ],
+      'TranscodingProfiles': [
+        {
+          'Container': 'ts',
+          'Type': 'Video',
+          'AudioCodec': 'aac,mp3,ac3,eac3,dts,truehd,flac,opus',
+          'VideoCodec': 'h264,hevc,av1,vp9,mpeg2video',
+          'Context': 'Streaming',
+          'Protocol': 'hls',
+          'MaxAudioChannels': '8',
+          'MinSegments': '1',
+          'BreakOnNonKeyFrames': false,
+          'CopyTimestamps': false,
+        },
       ],
       'SubtitleProfiles': [
         {'Format': 'srt', 'Method': 'External'},
@@ -498,7 +517,7 @@ class EmbyProvider implements MediaServerProvider {
           'AutoOpenLiveStream': false,
           'EnableDirectPlay': true,
           'EnableDirectStream': true,
-          'EnableTranscoding': false,
+          'EnableTranscoding': true,
           'DeviceProfile': _buildDirectPlayDeviceProfile(),
         },
         options: _authOptions(receiveTimeout: const Duration(seconds: 60)),
@@ -896,16 +915,24 @@ class EmbyProvider implements MediaServerProvider {
         }
       }
 
+      final container = s['Container'] as String?;
+      final containerLower = (container ?? '').toLowerCase();
+      final isHlsContainer =
+          containerLower.contains('hls') || containerLower.contains('m3u8');
       final directStreamUrl = s['DirectStreamUrl'] as String?;
       final supportsDirectPlay = s['SupportsDirectPlay'] as bool? ?? true;
       final transcodingUrl = s['TranscodingUrl'] as String?;
+      final hasTranscodingUrl =
+          transcodingUrl != null && transcodingUrl.trim().isNotEmpty;
+      final hasDirectStreamUrl =
+          directStreamUrl != null && directStreamUrl.trim().isNotEmpty;
 
       final String resolvedUrl;
-      if (directStreamUrl != null && directStreamUrl.trim().isNotEmpty) {
+      if (isHlsContainer && hasTranscodingUrl) {
+        resolvedUrl = _resolveDirectStreamUrl(transcodingUrl);
+      } else if (hasDirectStreamUrl) {
         resolvedUrl = _resolveDirectStreamUrl(directStreamUrl);
-      } else if (!supportsDirectPlay &&
-          transcodingUrl != null &&
-          transcodingUrl.trim().isNotEmpty) {
+      } else if (!supportsDirectPlay && hasTranscodingUrl) {
         resolvedUrl = _resolveDirectStreamUrl(transcodingUrl);
       } else {
         resolvedUrl = buildDirectPlayUrl(
@@ -917,7 +944,7 @@ class EmbyProvider implements MediaServerProvider {
       return MediaSourceInfo(
         id: sourceId,
         name: s['Name'] as String? ?? '默认片源',
-        container: s['Container'] as String?,
+        container: container,
         bitrate: s['Bitrate'] as int?,
         sizeBytes: s['Size'] as int?,
         runTimeTicks: s['RunTimeTicks'] as int?,

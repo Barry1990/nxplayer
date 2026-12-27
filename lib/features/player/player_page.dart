@@ -11,7 +11,6 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
-import '../../data/player_mpv/hls_manifest_normalizer.dart';
 import '../../data/player_mpv/mpv_player_engine.dart';
 import '../../domain/models/media_item.dart';
 import '../../domain/models/playback_info.dart';
@@ -56,8 +55,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   final FocusNode _focusNode = FocusNode();
 
   late final MpvPlayerEngine _engine;
-  final HlsManifestNormalizer _hlsNormalizer = HlsManifestNormalizer();
-  NormalizedHlsResult? _activeHlsResult;
   MediaServerProvider? _serverProvider;
 
   late String _currentItemId;
@@ -220,17 +217,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     return (idx >= 0 && idx < _episodes.length - 1) ? _episodes[idx + 1] : null;
   }
 
-  void _cleanupHlsTemp() {
-    final prev = _activeHlsResult;
-    _activeHlsResult = null;
-    if (prev != null) {
-      unawaited(prev.cleanup());
-    }
-  }
-
   Future<void> _switchToEpisode(MediaItem episode) async {
     _reportStoppedOnce();
-    _cleanupHlsTemp();
     _progressReportTimer?.cancel();
 
     setState(() {
@@ -292,21 +280,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           ? Duration(microseconds: startTicks ~/ 10)
           : Duration.zero;
 
-      final hlsResult = await _hlsNormalizer.prepareIfHls(
-        url: source.directPlayUrl,
-        headers: provider.playbackHeaders,
-        container: source.container,
-        sizeBytes: source.sizeBytes,
-      );
-      if (!mounted || itemId != _currentItemId) {
-        unawaited(hlsResult?.cleanup());
-        return;
-      }
-      _cleanupHlsTemp();
-      _activeHlsResult = hlsResult;
-
       await _engine.open(
-        url: hlsResult?.localFilePath ?? source.directPlayUrl,
+        url: source.directPlayUrl,
         startPosition: startPosition,
         headers: provider.playbackHeaders,
         autoPlay: true,
@@ -952,7 +927,6 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   @override
   void dispose() {
     _reportStoppedOnce();
-    _cleanupHlsTemp();
     _hideControlsTimer?.cancel();
     _progressReportTimer?.cancel();
     _hudTimer?.cancel();

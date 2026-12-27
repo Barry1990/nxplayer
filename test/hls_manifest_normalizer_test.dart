@@ -105,6 +105,25 @@ https://cdn.other.example/seg_0002.ts?sig=xyz
       expect(result, isNot(contains('#EXT-X-PLAYLIST-TYPE:EVENT')));
       expect(RegExp('#EXT-X-ENDLIST').allMatches(result).length, 1);
     });
+
+    test('injects VERSION and TARGETDURATION computed from max EXTINF when missing', () {
+      const playlist = '''
+#EXTM3U
+#EXTINF:12.4,
+seg1.ts
+#EXTINF:24.1,
+seg2.ts
+''';
+      final result = HlsManifestNormalizer.normalizeMediaPlaylist(
+        content: playlist,
+        baseUri: Uri.parse('http://localhost:8096/v/index.m3u8'),
+      );
+
+      expect(result, contains('#EXT-X-VERSION:3'));
+      expect(result, contains('#EXT-X-TARGETDURATION:25'));
+      expect(result, contains('#EXT-X-PLAYLIST-TYPE:VOD'));
+      expect(result.trimRight(), endsWith('#EXT-X-ENDLIST'));
+    });
   });
 
   group('HlsManifestNormalizer.selectBestVariantUrl', () {
