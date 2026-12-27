@@ -1,0 +1,77 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../domain/models/player_settings.dart';
+import '../../domain/models/server_config.dart';
+
+class LocalStorage {
+  static const _serversKey = 'nxplayer_servers';
+  static const _activeServerIdKey = 'nxplayer_active_server_id';
+  static const _deviceIdKey = 'nxplayer_device_id';
+  static const _playerSettingsKey = 'nxplayer_player_settings';
+
+  final SharedPreferences _prefs;
+
+  LocalStorage(this._prefs);
+
+  static Future<LocalStorage> create() async {
+    final prefs = await SharedPreferences.getInstance();
+    return LocalStorage(prefs);
+  }
+
+  String getOrCreateDeviceId() {
+    final existing = _prefs.getString(_deviceIdKey);
+    if (existing != null && existing.isNotEmpty) {
+      return existing;
+    }
+    final id = const Uuid().v4();
+    _prefs.setString(_deviceIdKey, id);
+    return id;
+  }
+
+  List<ServerConfig> loadServers() {
+    final raw = _prefs.getString(_serversKey);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(ServerConfig.fromJson)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveServers(List<ServerConfig> servers) async {
+    final encoded = jsonEncode(servers.map((e) => e.toJson()).toList());
+    await _prefs.setString(_serversKey, encoded);
+  }
+
+  String? loadActiveServerId() => _prefs.getString(_activeServerIdKey);
+
+  Future<void> saveActiveServerId(String? id) async {
+    if (id == null || id.isEmpty) {
+      await _prefs.remove(_activeServerIdKey);
+    } else {
+      await _prefs.setString(_activeServerIdKey, id);
+    }
+  }
+
+  PlayerSettings loadPlayerSettings() {
+    final raw = _prefs.getString(_playerSettingsKey);
+    if (raw == null || raw.isEmpty) return const PlayerSettings();
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return PlayerSettings.fromJson(map);
+    } catch (_) {
+      return const PlayerSettings();
+    }
+  }
+
+  Future<void> savePlayerSettings(PlayerSettings settings) async {
+    await _prefs.setString(_playerSettingsKey, jsonEncode(settings.toJson()));
+  }
+}
