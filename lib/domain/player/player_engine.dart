@@ -6,6 +6,7 @@ class EngineTrack {
   final String? language;
   final bool isExternal;
   final bool isNone;
+  final bool isDefault;
 
   const EngineTrack({
     required this.id,
@@ -13,6 +14,7 @@ class EngineTrack {
     this.language,
     this.isExternal = false,
     this.isNone = false,
+    this.isDefault = false,
   });
 
   String get displayLabel {

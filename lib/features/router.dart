@@ -1,4 +1,7 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -11,7 +14,6 @@ import 'player/player_page.dart';
 import 'search/search_page.dart';
 import 'servers/server_list_page.dart';
 import 'settings/settings_page.dart';
-import 'widgets/glass_surface.dart';
 
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
@@ -95,28 +97,7 @@ class AdaptiveScaffold extends ConsumerWidget {
 
   const AdaptiveScaffold({super.key, required this.navigationShell});
 
-  static const _destinations = [
-    (
-      icon: Icons.home_outlined,
-      selectedIcon: Icons.home_rounded,
-      label: '首页',
-    ),
-    (
-      icon: Icons.search_rounded,
-      selectedIcon: Icons.search_rounded,
-      label: '搜索',
-    ),
-    (
-      icon: Icons.dns_outlined,
-      selectedIcon: Icons.dns_rounded,
-      label: '服务器',
-    ),
-    (
-      icon: Icons.settings_outlined,
-      selectedIcon: Icons.settings_rounded,
-      label: '设置',
-    ),
-  ];
+  static const _destinations = _navDestinations;
 
   void _onTap(int index) {
     navigationShell.goBranch(
@@ -271,33 +252,170 @@ class AdaptiveScaffold extends ConsumerWidget {
           );
         }
 
-        // 移动端悬浮毛玻璃底栏
+        // 移动端沉浸式毛玻璃底栏
         return Scaffold(
           extendBody: true,
           body: navigationShell,
-          bottomNavigationBar: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: GlassSurface(
-              borderRadius: BorderRadius.circular(24),
-              blur: 24,
-              color: const Color(0xCC12151E),
-              child: NavigationBar(
-                selectedIndex: navigationShell.currentIndex,
-                onDestinationSelected: _onTap,
-                destinations: _destinations
-                    .map(
-                      (d) => NavigationDestination(
-                        icon: Icon(d.icon),
-                        selectedIcon: Icon(d.selectedIcon),
-                        label: d.label,
-                      ),
-                    )
-                    .toList(),
-              ),
-            ),
+          bottomNavigationBar: _MobileTabBar(
+            currentIndex: navigationShell.currentIndex,
+            onTap: _onTap,
           ),
         );
       },
+    );
+  }
+}
+
+const _navDestinations = [
+  (
+    icon: Icons.home_outlined,
+    selectedIcon: Icons.home_rounded,
+    label: '首页',
+  ),
+  (
+    icon: Icons.search_rounded,
+    selectedIcon: Icons.search_rounded,
+    label: '搜索',
+  ),
+  (
+    icon: Icons.dns_outlined,
+    selectedIcon: Icons.dns_rounded,
+    label: '服务器',
+  ),
+  (
+    icon: Icons.settings_outlined,
+    selectedIcon: Icons.settings_rounded,
+    label: '设置',
+  ),
+];
+
+/// Infuse / VidHub 风格沉浸式底部标签栏
+class _MobileTabBar extends StatelessWidget {
+  final int currentIndex;
+  final ValueChanged<int> onTap;
+
+  const _MobileTabBar({required this.currentIndex, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: const Color(0xE00A0C12),
+            border: Border(
+              top: BorderSide(
+                color: Colors.white.withValues(alpha: 0.07),
+                width: 0.6,
+              ),
+            ),
+          ),
+          child: Padding(
+            padding: EdgeInsets.only(bottom: bottomInset),
+            child: SizedBox(
+              height: 54,
+              child: Row(
+                children: [
+                  for (var i = 0; i < _navDestinations.length; i++)
+                    Expanded(
+                      child: _TabItem(
+                        icon: _navDestinations[i].icon,
+                        selectedIcon: _navDestinations[i].selectedIcon,
+                        label: _navDestinations[i].label,
+                        selected: currentIndex == i,
+                        onTap: () {
+                          if (currentIndex == i) return;
+                          HapticFeedback.selectionClick();
+                          onTap(i);
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TabItem extends StatelessWidget {
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _TabItem({
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? AppTheme.primary : AppTheme.textTertiary;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: InkResponse(
+        onTap: onTap,
+        radius: 34,
+        highlightShape: BoxShape.circle,
+        splashColor: AppTheme.primary.withValues(alpha: 0.12),
+        highlightColor: Colors.transparent,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                boxShadow: selected
+                    ? [
+                        BoxShadow(
+                          color: AppTheme.primary.withValues(alpha: 0.28),
+                          blurRadius: 14,
+                          spreadRadius: 1,
+                        ),
+                      ]
+                    : null,
+              ),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0.94, end: selected ? 1.0 : 0.94),
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOutCubic,
+                builder: (context, scale, child) =>
+                    Transform.scale(scale: scale, child: child),
+                child: Icon(
+                  selected ? selectedIcon : icon,
+                  size: 23,
+                  color: color,
+                ),
+              ),
+            ),
+            const SizedBox(height: 2),
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 180),
+              style: TextStyle(
+                fontSize: 10.5,
+                height: 1.15,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: color,
+                letterSpacing: 0.1,
+              ),
+              child: Text(label),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

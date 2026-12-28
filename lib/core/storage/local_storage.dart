@@ -11,6 +11,7 @@ class LocalStorage {
   static const _activeServerIdKey = 'nxplayer_active_server_id';
   static const _deviceIdKey = 'nxplayer_device_id';
   static const _playerSettingsKey = 'nxplayer_player_settings';
+  static const _recentSearchesKey = 'nxplayer_recent_searches';
 
   final SharedPreferences _prefs;
 
@@ -73,5 +74,13 @@ class LocalStorage {
 
   Future<void> savePlayerSettings(PlayerSettings settings) async {
     await _prefs.setString(_playerSettingsKey, jsonEncode(settings.toJson()));
+  }
+
+  List<String> loadRecentSearches() {
+    return _prefs.getStringList(_recentSearchesKey) ?? const [];
+  }
+
+  Future<void> saveRecentSearches(List<String> queries) async {
+    await _prefs.setStringList(_recentSearchesKey, queries);
   }
 }

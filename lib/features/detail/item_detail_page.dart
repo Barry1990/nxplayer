@@ -10,6 +10,7 @@ import '../app_providers.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/horizontal_carousel.dart';
 import '../widgets/poster_card.dart';
+import '../widgets/skeleton.dart';
 
 class ItemDetailPage extends ConsumerStatefulWidget {
   final String itemId;
@@ -24,13 +25,38 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
   String? _selectedSeasonId;
   bool _overviewExpanded = false;
 
+  final ScrollController _scrollController = ScrollController();
+  bool _collapsed = false;
+  double _collapseOffset = 320;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final collapsed = _scrollController.offset > _collapseOffset;
+    if (collapsed != _collapsed) {
+      setState(() => _collapsed = collapsed);
+    }
+  }
+
   void _playItem(MediaItem item, {bool fromBeginning = false}) {
     context.push(
       '/player/${item.id}',
       extra: {
         'item': item,
-        'startTicks':
-            (!fromBeginning && item.shouldResume) ? item.playbackPositionTicks : 0,
+        'startTicks': (!fromBeginning && item.shouldResume)
+            ? item.playbackPositionTicks
+            : 0,
       },
     );
   }
@@ -38,30 +64,23 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
   @override
   Widget build(BuildContext context) {
     final detailAsync = ref.watch(itemDetailProvider(widget.itemId));
-    final screenWidth = MediaQuery.of(context).size.width;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isMobile = screenWidth < 720;
     final isWide = screenWidth >= 860;
+    final expandedHeight = isMobile ? 452.0 : (isWide ? 500.0 : 440.0);
+    _collapseOffset = expandedHeight - kToolbarHeight - 30;
 
     return Scaffold(
       body: detailAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
+        loading: () => const _DetailSkeleton(),
         error: (error, _) => Scaffold(
           appBar: AppBar(),
-          body: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '加载详情失败：$error',
-                  style: const TextStyle(color: AppTheme.textSecondary),
-                ),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: () =>
-                      ref.invalidate(itemDetailProvider(widget.itemId)),
-                  child: const Text('重试'),
-                ),
-              ],
-            ),
+          body: EmptyStateView(
+            icon: Icons.cloud_off_rounded,
+            title: '加载详情失败',
+            message: '$error',
+            actionLabel: '重试',
+            onAction: () => ref.invalidate(itemDetailProvider(widget.itemId)),
           ),
         ),
         data: (item) {
@@ -72,12 +91,30 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
           final techBadges = item.techInfo?.badges ?? const [];
 
           return CustomScrollView(
+            controller: _scrollController,
             slivers: [
-              // 500px 全宽沉浸式头图
+              // 全宽沉浸式头图
               SliverAppBar(
-                expandedHeight: isWide ? 500 : 420,
+                expandedHeight: expandedHeight,
                 pinned: true,
                 backgroundColor: AppTheme.background,
+                surfaceTintColor: Colors.transparent,
+                titleSpacing: 0,
+                title: AnimatedOpacity(
+                  opacity: _collapsed ? 1 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  child: Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.2,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ),
                 leading: Padding(
                   padding: const EdgeInsets.all(8),
                   child: GlassIconButton(
@@ -109,50 +146,92 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                           imageUrl: item.backdropUrl ?? item.posterUrl!,
                           fit: BoxFit.cover,
                           memCacheWidth: 1280,
-                          alignment: const Alignment(0, -0.2),
-                          errorWidget: (_, _, _) =>
+                          alignment: isMobile
+                              ? const Alignment(0, -0.35)
+                              : const Alignment(0, -0.2),
+                          fadeInDuration: const Duration(milliseconds: 240),
+                          placeholder: (_, _) =>
                               Container(color: AppTheme.surfaceHigh),
+                          errorWidget: (_, _, _) {
+                            final fallback = item.posterUrl;
+                            if (item.backdropUrl != null &&
+                                fallback != null &&
+                                fallback.isNotEmpty &&
+                                fallback != item.backdropUrl) {
+                              return CachedNetworkImage(
+                                imageUrl: fallback,
+                                fit: BoxFit.cover,
+                                memCacheWidth: 1000,
+                                alignment: const Alignment(0, -0.3),
+                                fadeInDuration: const Duration(
+                                  milliseconds: 220,
+                                ),
+                                errorWidget: (_, _, _) =>
+                                    Container(color: AppTheme.surfaceHigh),
+                              );
+                            }
+                            return Container(color: AppTheme.surfaceHigh);
+                          },
                         )
                       else
                         Container(color: AppTheme.surfaceHigh),
-                      // 顶部与底部多段影院渐变遮罩
-                      const DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Color(0x66090B10),
-                              Color(0x20090B10),
-                              Color(0xD6090B10),
-                              AppTheme.background,
-                            ],
-                            stops: [0.0, 0.34, 0.76, 1.0],
+                      if (isMobile)
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Color(0x9907090E),
+                                Color(0x2207090E),
+                                Color(0x6607090E),
+                                Color(0xEB07090E),
+                                AppTheme.background,
+                              ],
+                              stops: [0.0, 0.18, 0.46, 0.82, 1.0],
+                            ),
+                          ),
+                        )
+                      else ...[
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Color(0x6607090E),
+                                Color(0x2007090E),
+                                Color(0xD607090E),
+                                AppTheme.background,
+                              ],
+                              stops: [0.0, 0.34, 0.76, 1.0],
+                            ),
                           ),
                         ),
-                      ),
-                      const DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                            colors: [
-                              Color(0xCC090B10),
-                              Color(0x44090B10),
-                              Colors.transparent,
-                            ],
-                            stops: [0.0, 0.5, 0.85],
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                Color(0xCC07090E),
+                                Color(0x4407090E),
+                                Colors.transparent,
+                              ],
+                              stops: [0.0, 0.5, 0.85],
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                       Positioned(
-                        left: 28,
-                        right: 28,
-                        bottom: 28,
+                        left: isMobile ? 20 : 28,
+                        right: isMobile ? 20 : 28,
+                        bottom: isMobile ? 20 : 28,
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            if (item.posterUrl != null && screenWidth >= 600) ...[
+                            if (item.posterUrl != null &&
+                                screenWidth >= 600) ...[
                               Container(
                                 decoration: BoxDecoration(
                                   borderRadius: BorderRadius.circular(16),
@@ -161,7 +240,9 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                                   ),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.65),
+                                      color: Colors.black.withValues(
+                                        alpha: 0.65,
+                                      ),
                                       blurRadius: 28,
                                       offset: const Offset(0, 12),
                                     ),
@@ -188,11 +269,13 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                                   if (item.logoUrl != null &&
                                       item.logoUrl!.isNotEmpty)
                                     Padding(
-                                      padding: const EdgeInsets.only(bottom: 10),
+                                      padding: EdgeInsets.only(
+                                        bottom: isMobile ? 8 : 10,
+                                      ),
                                       child: ConstrainedBox(
-                                        constraints: const BoxConstraints(
-                                          maxHeight: 84,
-                                          maxWidth: 380,
+                                        constraints: BoxConstraints(
+                                          maxHeight: isMobile ? 56 : 84,
+                                          maxWidth: isMobile ? 230 : 380,
                                         ),
                                         child: CachedNetworkImage(
                                           imageUrl: item.logoUrl!,
@@ -200,14 +283,20 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                                           alignment: Alignment.centerLeft,
                                           memCacheWidth: 640,
                                           errorWidget: (_, _, _) =>
-                                              _DetailTitle(item.name),
+                                              _DetailTitle(
+                                                item.name,
+                                                isMobile: isMobile,
+                                              ),
                                         ),
                                       ),
                                     )
                                   else
                                     Padding(
                                       padding: const EdgeInsets.only(bottom: 8),
-                                      child: _DetailTitle(item.name),
+                                      child: _DetailTitle(
+                                        item.name,
+                                        isMobile: isMobile,
+                                      ),
                                     ),
                                   if (item.tagline != null &&
                                       item.tagline!.isNotEmpty) ...[
@@ -216,19 +305,21 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 13.5,
+                                        fontSize: isMobile ? 12.5 : 13.5,
                                         fontStyle: FontStyle.italic,
-                                        color:
-                                            Colors.white.withValues(alpha: 0.72),
+                                        color: Colors.white.withValues(
+                                          alpha: 0.7,
+                                        ),
                                       ),
                                     ),
-                                    const SizedBox(height: 10),
+                                    SizedBox(height: isMobile ? 7 : 10),
                                   ],
-                                  // 评分、年份、分级、时长
+                                  // 评分、年份、分级、时长：移动端采用轻量文字行
                                   Wrap(
-                                    spacing: 10,
-                                    runSpacing: 6,
-                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    spacing: isMobile ? 7 : 10,
+                                    runSpacing: 5,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
                                     children: [
                                       if (item.communityRating != null &&
                                           item.communityRating! > 0)
@@ -237,15 +328,15 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                                           children: [
                                             const Icon(
                                               Icons.star_rounded,
-                                              size: 18,
+                                              size: 17,
                                               color: AppTheme.accentGold,
                                             ),
-                                            const SizedBox(width: 4),
+                                            const SizedBox(width: 3),
                                             Text(
                                               item.communityRating!
                                                   .toStringAsFixed(1),
                                               style: const TextStyle(
-                                                fontSize: 14.5,
+                                                fontSize: 14,
                                                 fontWeight: FontWeight.w800,
                                                 color: Colors.white,
                                               ),
@@ -253,54 +344,106 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                                           ],
                                         ),
                                       if (item.productionYear != null)
-                                        _MetaTag('${item.productionYear}'),
+                                        _DetailMeta(
+                                          item.productionYear.toString(),
+                                          isFirst:
+                                              !(item.communityRating != null &&
+                                                  item.communityRating! > 0),
+                                        ),
                                       if (item.officialRating != null &&
                                           item.officialRating!.isNotEmpty)
-                                        _MetaTag(item.officialRating!),
-                                      if (item.duration != null)
-                                        _MetaTag(
-                                          formatRuntimeMinutes(item.duration),
+                                        _DetailMeta(
+                                          item.officialRating!,
+                                          isFirst:
+                                              item.communityRating == null &&
+                                              item.productionYear == null,
                                         ),
-                                      _MetaTag(item.type.displayLabel),
+                                      if (item.duration != null)
+                                        _DetailMeta(
+                                          formatRuntimeMinutes(item.duration),
+                                          isFirst:
+                                              item.communityRating == null &&
+                                              item.productionYear == null &&
+                                              (item.officialRating == null ||
+                                                  item.officialRating!.isEmpty),
+                                        ),
+                                      _DetailMeta(
+                                        item.type.displayLabel,
+                                        isFirst:
+                                            item.communityRating == null &&
+                                            item.productionYear == null &&
+                                            (item.officialRating == null ||
+                                                item.officialRating!.isEmpty) &&
+                                            item.duration == null,
+                                      ),
                                     ],
                                   ),
                                   // Infuse 风格技术规格徽章栏
                                   if (techBadges.isNotEmpty) ...[
-                                    const SizedBox(height: 12),
+                                    SizedBox(height: isMobile ? 8 : 12),
                                     Wrap(
-                                      spacing: 7,
+                                      spacing: isMobile ? 6 : 7,
                                       runSpacing: 6,
                                       children: [
                                         for (final badge in techBadges)
-                                          _SpecBadge(badge),
+                                          _SpecBadge(badge, compact: isMobile),
                                       ],
                                     ),
                                   ],
                                   if (item.type.isPlayable) ...[
-                                    const SizedBox(height: 18),
-                                    Wrap(
-                                      spacing: 12,
-                                      runSpacing: 10,
-                                      children: [
-                                        GlassPillButton(
-                                          highlight: true,
-                                          icon: Icons.play_arrow_rounded,
-                                          label: item.shouldResume
-                                              ? '继续播放 ${formatDuration(item.playbackPosition)}'
-                                              : '立即播放',
-                                          onPressed: () => _playItem(item),
-                                        ),
-                                        if (item.shouldResume)
-                                          GlassPillButton(
-                                            icon: Icons.replay_rounded,
-                                            label: '从头播放',
-                                            onPressed: () => _playItem(
-                                              item,
-                                              fromBeginning: true,
+                                    SizedBox(height: isMobile ? 14 : 18),
+                                    if (isMobile)
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: GlassPillButton(
+                                              expand: true,
+                                              highlight: true,
+                                              icon: Icons.play_arrow_rounded,
+                                              label: item.shouldResume
+                                                  ? '继续播放 ${formatDuration(item.playbackPosition)}'
+                                                  : '立即播放',
+                                              onPressed: () => _playItem(item),
                                             ),
                                           ),
-                                      ],
-                                    ),
+                                          if (item.shouldResume) ...[
+                                            const SizedBox(width: 10),
+                                            GlassIconButton(
+                                              icon: Icons.replay_rounded,
+                                              tooltip: '从头播放',
+                                              size: 46,
+                                              onPressed: () => _playItem(
+                                                item,
+                                                fromBeginning: true,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      )
+                                    else
+                                      Wrap(
+                                        spacing: 12,
+                                        runSpacing: 10,
+                                        children: [
+                                          GlassPillButton(
+                                            highlight: true,
+                                            icon: Icons.play_arrow_rounded,
+                                            label: item.shouldResume
+                                                ? '继续播放 ${formatDuration(item.playbackPosition)}'
+                                                : '立即播放',
+                                            onPressed: () => _playItem(item),
+                                          ),
+                                          if (item.shouldResume)
+                                            GlassPillButton(
+                                              icon: Icons.replay_rounded,
+                                              label: '从头播放',
+                                              onPressed: () => _playItem(
+                                                item,
+                                                fromBeginning: true,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
                                   ],
                                 ],
                               ),
@@ -314,7 +457,12 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
               ),
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(28, 16, 28, 56),
+                  padding: EdgeInsets.fromLTRB(
+                    isMobile ? 20 : 28,
+                    isMobile ? 12 : 16,
+                    isMobile ? 20 : 28,
+                    isMobile ? 48 : 56,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -330,22 +478,25 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                       ),
                       // 演职员表
                       if (item.people.isNotEmpty) ...[
-                        const SizedBox(height: 32),
+                        SizedBox(height: isMobile ? 26 : 32),
                         const _DetailSectionHeader('演职人员'),
-                        const SizedBox(height: 14),
+                        SizedBox(height: isMobile ? 12 : 14),
                         HorizontalCarousel(
-                          height: 148,
+                          height: isMobile ? 128 : 148,
                           padding: EdgeInsets.zero,
                           itemCount: item.people.length,
-                          itemSpacing: 18,
+                          itemSpacing: isMobile ? 14 : 18,
                           itemBuilder: (context, index) {
-                            return _PersonCard(person: item.people[index]);
+                            return _PersonCard(
+                              person: item.people[index],
+                              compact: isMobile,
+                            );
                           },
                         ),
                       ],
                       // 剧集选季与分集
                       if (item.type == MediaType.series) ...[
-                        const SizedBox(height: 32),
+                        SizedBox(height: isMobile ? 26 : 32),
                         _SeriesEpisodesSection(
                           seriesId: item.id,
                           selectedSeasonId: _selectedSeasonId,
@@ -356,7 +507,7 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                         ),
                       ],
                       // 相关推荐
-                      const SizedBox(height: 36),
+                      SizedBox(height: isMobile ? 30 : 36),
                       _SimilarItemsSection(itemId: item.id),
                     ],
                   ),
@@ -372,8 +523,9 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
 
 class _DetailTitle extends StatelessWidget {
   final String text;
+  final bool isMobile;
 
-  const _DetailTitle(this.text);
+  const _DetailTitle(this.text, {this.isMobile = false});
 
   @override
   Widget build(BuildContext context) {
@@ -381,13 +533,13 @@ class _DetailTitle extends StatelessWidget {
       text,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
-        fontSize: 34,
+      style: TextStyle(
+        fontSize: isMobile ? 27 : 34,
         fontWeight: FontWeight.w800,
-        letterSpacing: -0.6,
+        letterSpacing: isMobile ? -0.4 : -0.6,
         color: Colors.white,
-        height: 1.12,
-        shadows: [
+        height: 1.14,
+        shadows: const [
           Shadow(
             color: Color(0xAA000000),
             blurRadius: 18,
@@ -406,55 +558,34 @@ class _DetailSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 4,
-          height: 18,
-          margin: const EdgeInsets.only(right: 10),
-          decoration: BoxDecoration(
-            gradient: AppTheme.brandGradient,
-            borderRadius: BorderRadius.circular(99),
-          ),
-        ),
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 19,
-            fontWeight: FontWeight.w800,
-            color: AppTheme.textPrimary,
-            letterSpacing: -0.2,
-          ),
-        ),
-      ],
+    return Text(
+      title,
+      style: const TextStyle(
+        fontSize: 19,
+        fontWeight: FontWeight.w800,
+        color: AppTheme.textPrimary,
+        letterSpacing: -0.3,
+      ),
     );
   }
 }
 
-class _MetaTag extends StatelessWidget {
+/// 详情页头部的轻量文字元信息（年份 / 分级 / 时长 / 类型）
+class _DetailMeta extends StatelessWidget {
   final String text;
+  final bool isFirst;
 
-  const _MetaTag(this.text);
+  const _DetailMeta(this.text, {this.isFirst = false});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.16),
-          width: 0.7,
-        ),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: AppTheme.textPrimary,
-        ),
+    return Text(
+      isFirst ? text : '•  $text',
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+        color: Colors.white.withValues(alpha: 0.84),
+        letterSpacing: 0.1,
       ),
     );
   }
@@ -462,35 +593,40 @@ class _MetaTag extends StatelessWidget {
 
 class _SpecBadge extends StatelessWidget {
   final String label;
+  final bool compact;
 
-  const _SpecBadge(this.label);
+  const _SpecBadge(this.label, {this.compact = false});
 
   @override
   Widget build(BuildContext context) {
-    final isPremium = label == '4K' ||
+    final isPremium =
+        label == '4K' ||
         label == 'Dolby Vision' ||
         label.startsWith('HDR') ||
         label == 'Atmos';
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 6.5 : 8,
+        vertical: compact ? 2 : 3,
+      ),
       decoration: BoxDecoration(
         color: isPremium
             ? AppTheme.primary.withValues(alpha: 0.18)
             : Colors.white.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(compact ? 5 : 6),
         border: Border.all(
           color: isPremium
               ? AppTheme.primary.withValues(alpha: 0.7)
-              : Colors.white.withValues(alpha: 0.25),
+              : Colors.white.withValues(alpha: 0.22),
           width: 0.8,
         ),
       ),
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 11,
+          fontSize: compact ? 9.5 : 11,
           fontWeight: FontWeight.w700,
-          letterSpacing: 0.3,
+          letterSpacing: compact ? 0.2 : 0.3,
           color: isPremium ? AppTheme.primarySoft : Colors.white,
         ),
       ),
@@ -532,12 +668,13 @@ class _EditorialInfoSection extends StatelessWidget {
           Text(
             overviewText,
             maxLines: overviewExpanded ? null : 5,
-            overflow:
-                overviewExpanded ? TextOverflow.visible : TextOverflow.ellipsis,
+            overflow: overviewExpanded
+                ? TextOverflow.visible
+                : TextOverflow.ellipsis,
             style: const TextStyle(
-              color: Color(0xFFD0D5E0),
-              height: 1.75,
-              fontSize: 14.5,
+              color: Color(0xFFC9CFDC),
+              height: 1.7,
+              fontSize: 14,
             ),
           ),
           if (hasLongOverview)
@@ -631,10 +768,7 @@ class _EditorialInfoSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         synopsisWidget,
-        if (metaCard != null) ...[
-          const SizedBox(height: 20),
-          metaCard,
-        ],
+        if (metaCard != null) ...[const SizedBox(height: 20), metaCard],
       ],
     );
   }
@@ -642,22 +776,24 @@ class _EditorialInfoSection extends StatelessWidget {
 
 class _PersonCard extends StatelessWidget {
   final PersonInfo person;
+  final bool compact;
 
-  const _PersonCard({required this.person});
+  const _PersonCard({required this.person, this.compact = false});
 
   @override
   Widget build(BuildContext context) {
     final initial = person.name.trim().isNotEmpty
         ? person.name.trim().characters.first
         : '?';
+    final avatarSize = compact ? 66.0 : 78.0;
 
     return SizedBox(
-      width: 92,
+      width: compact ? 88 : 96,
       child: Column(
         children: [
           Container(
-            width: 78,
-            height: 78,
+            width: avatarSize,
+            height: avatarSize,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: AppTheme.surfaceHigh,
@@ -672,8 +808,8 @@ class _PersonCard extends StatelessWidget {
                       errorWidget: (_, _, _) => Center(
                         child: Text(
                           initial,
-                          style: const TextStyle(
-                            fontSize: 24,
+                          style: TextStyle(
+                            fontSize: compact ? 20 : 24,
                             fontWeight: FontWeight.w700,
                             color: AppTheme.textSecondary,
                           ),
@@ -683,8 +819,8 @@ class _PersonCard extends StatelessWidget {
                   : Center(
                       child: Text(
                         initial,
-                        style: const TextStyle(
-                          fontSize: 24,
+                        style: TextStyle(
+                          fontSize: compact ? 20 : 24,
                           fontWeight: FontWeight.w700,
                           color: AppTheme.textSecondary,
                         ),
@@ -692,14 +828,15 @@ class _PersonCard extends StatelessWidget {
                     ),
             ),
           ),
-          const SizedBox(height: 8),
+          SizedBox(height: compact ? 7 : 8),
           Text(
             person.name,
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: const TextStyle(
-              fontSize: 12.5,
+            style: TextStyle(
+              fontSize: compact ? 12 : 12.5,
+              height: 1.2,
               fontWeight: FontWeight.w600,
               color: AppTheme.textPrimary,
             ),
@@ -710,16 +847,16 @@ class _PersonCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 11,
+              style: TextStyle(
+                fontSize: compact ? 10.5 : 11,
                 color: AppTheme.textSecondary,
               ),
             )
           else if (person.isDirector)
-            const Text(
+            Text(
               '导演',
               style: TextStyle(
-                fontSize: 11,
+                fontSize: compact ? 10.5 : 11,
                 color: AppTheme.primarySoft,
               ),
             ),
@@ -737,6 +874,8 @@ class _SimilarItemsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final similarAsync = ref.watch(similarItemsProvider(itemId));
+    final isMobile = MediaQuery.sizeOf(context).width < 720;
+    final posterWidth = isMobile ? 116.0 : 148.0;
 
     return similarAsync.when(
       loading: () => const SizedBox.shrink(),
@@ -747,16 +886,16 @@ class _SimilarItemsSection extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const _DetailSectionHeader('相关推荐'),
-            const SizedBox(height: 14),
+            SizedBox(height: isMobile ? 12 : 14),
             HorizontalCarousel(
-              height: 278,
+              height: posterWidth * 1.5 + 52,
               padding: EdgeInsets.zero,
               itemCount: items.length,
-              itemSpacing: 16,
+              itemSpacing: isMobile ? 12 : 16,
               itemBuilder: (context, index) {
                 final item = items[index];
                 return PosterCard(
-                  width: 148,
+                  width: posterWidth,
                   item: item,
                   onTap: () => context.push('/item/${item.id}'),
                 );
@@ -787,11 +926,28 @@ class _SeriesEpisodesSection extends ConsumerWidget {
     final seasonsAsync = ref.watch(seasonsProvider(seriesId));
 
     return seasonsAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Text('加载季列表失败：$e'),
+      loading: () => const Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _DetailSectionHeader('选集'),
+          SizedBox(height: 12),
+          _EpisodeListSkeleton(),
+        ],
+      ),
+      error: (e, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _DetailSectionHeader('选集'),
+          const SizedBox(height: 12),
+          Text(
+            '加载季列表失败：$e',
+            style: const TextStyle(color: AppTheme.textSecondary),
+          ),
+        ],
+      ),
       data: (seasons) {
-        final effectiveSeasonId = selectedSeasonId ??
-            (seasons.isNotEmpty ? seasons.first.id : null);
+        final effectiveSeasonId =
+            selectedSeasonId ?? (seasons.isNotEmpty ? seasons.first.id : null);
         final episodesAsync = ref.watch(
           episodesProvider((seriesId: seriesId, seasonId: effectiveSeasonId)),
         );
@@ -803,42 +959,47 @@ class _SeriesEpisodesSection extends ConsumerWidget {
             const SizedBox(height: 12),
             if (seasons.length > 1) ...[
               SizedBox(
-                height: 40,
+                height: 36,
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
                   itemCount: seasons.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 8),
                   itemBuilder: (context, index) {
                     final season = seasons[index];
-                    final selected = season.id == effectiveSeasonId;
-                    return ChoiceChip(
-                      label: Text(season.name),
-                      selected: selected,
-                      onSelected: (_) => onSelectSeason(season.id),
+                    return _SeasonPill(
+                      label: season.name,
+                      selected: season.id == effectiveSeasonId,
+                      onTap: () => onSelectSeason(season.id),
                     );
                   },
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
             ],
             episodesAsync.when(
-              loading: () => const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
+              loading: () => const _EpisodeListSkeleton(),
+              error: (e, _) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  '加载分集失败：$e',
+                  style: const TextStyle(color: AppTheme.textSecondary),
+                ),
               ),
-              error: (e, _) => Text('加载分集失败：$e'),
               data: (episodes) {
                 if (episodes.isEmpty) {
-                  return const Text(
-                    '暂无分集',
-                    style: TextStyle(color: AppTheme.textSecondary),
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      '暂无分集',
+                      style: TextStyle(color: AppTheme.textSecondary),
+                    ),
                   );
                 }
                 return ListView.separated(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   itemCount: episodes.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
                     final ep = episodes[index];
                     return _EpisodeTile(
@@ -852,6 +1013,70 @@ class _SeriesEpisodesSection extends ConsumerWidget {
           ],
         );
       },
+    );
+  }
+}
+
+class _SeasonPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SeasonPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected
+              ? AppTheme.primary.withValues(alpha: 0.16)
+              : AppTheme.surfaceHigh.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected
+                ? AppTheme.primary.withValues(alpha: 0.75)
+                : AppTheme.border,
+            width: selected ? 1 : 0.8,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+            color: selected ? AppTheme.primarySoft : AppTheme.textSecondary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EpisodeListSkeleton extends StatelessWidget {
+  const _EpisodeListSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        for (var i = 0; i < 3; i++) ...[
+          const ShimmerBox(
+            height: 82,
+            borderRadius: BorderRadius.all(Radius.circular(14)),
+          ),
+          if (i < 2) const SizedBox(height: 10),
+        ],
+      ],
     );
   }
 }
@@ -872,18 +1097,22 @@ class _EpisodeTileState extends State<_EpisodeTile> {
   @override
   Widget build(BuildContext context) {
     final ep = widget.episode;
+    final isCompact = MediaQuery.sizeOf(context).width < 520;
+    final thumbWidth = isCompact ? 112.0 : 168.0;
+
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.all(12),
+          padding: EdgeInsets.all(isCompact ? 8 : 12),
           decoration: BoxDecoration(
             color: _hovered ? AppTheme.surfaceHigh : AppTheme.surface,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(isCompact ? 14 : 16),
             border: Border.all(
               color: _hovered
                   ? AppTheme.primary.withValues(alpha: 0.72)
@@ -892,9 +1121,12 @@ class _EpisodeTileState extends State<_EpisodeTile> {
             ),
           ),
           child: Row(
+            crossAxisAlignment: isCompact
+                ? CrossAxisAlignment.center
+                : CrossAxisAlignment.center,
             children: [
               SizedBox(
-                width: 168,
+                width: thumbWidth,
                 child: AspectRatio(
                   aspectRatio: 16 / 9,
                   child: ClipRRect(
@@ -907,11 +1139,21 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                             imageUrl: ep.posterUrl ?? ep.backdropUrl!,
                             fit: BoxFit.cover,
                             memCacheWidth: 360,
+                            errorWidget: (_, _, _) => Container(
+                              color: AppTheme.surfaceHigh,
+                              child: const Icon(
+                                Icons.play_circle_outline,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
                           )
                         else
                           Container(
                             color: AppTheme.surfaceHigh,
-                            child: const Icon(Icons.play_circle_outline),
+                            child: const Icon(
+                              Icons.play_circle_outline,
+                              color: AppTheme.textSecondary,
+                            ),
                           ),
                         if (ep.played)
                           Positioned(
@@ -949,22 +1191,40 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                   ),
                 ),
               ),
-              const SizedBox(width: 18),
+              SizedBox(width: isCompact ? 12 : 18),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      '${ep.indexNumber != null ? '第 ${ep.indexNumber} 集 · ' : ''}${ep.name}',
+                      isCompact
+                          ? ep.name
+                          : '${ep.indexNumber != null ? '第 ${ep.indexNumber} 集 · ' : ''}${ep.name}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        fontSize: 15,
+                        fontSize: isCompact ? 13.5 : 15,
                         color: Colors.white,
                       ),
                     ),
-                    if (ep.duration != null) ...[
+                    if (isCompact) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        [
+                          if (ep.indexNumber != null) '第 ${ep.indexNumber} 集',
+                          if (ep.duration != null)
+                            formatRuntimeMinutes(ep.duration),
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppTheme.textTertiary,
+                        ),
+                      ),
+                    ] else if (ep.duration != null) ...[
                       const SizedBox(height: 4),
                       Text(
                         formatRuntimeMinutes(ep.duration),
@@ -975,14 +1235,14 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                       ),
                     ],
                     if (ep.overview != null && ep.overview!.isNotEmpty) ...[
-                      const SizedBox(height: 6),
+                      SizedBox(height: isCompact ? 4 : 6),
                       Text(
                         ep.overview!,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          height: 1.5,
+                        style: TextStyle(
+                          fontSize: isCompact ? 11.5 : 12.5,
+                          height: 1.45,
                           color: AppTheme.textSecondary,
                         ),
                       ),
@@ -990,23 +1250,76 @@ class _EpisodeTileState extends State<_EpisodeTile> {
                   ],
                 ),
               ),
-              const SizedBox(width: 12),
-              CircleAvatar(
-                radius: 20,
-                backgroundColor:
-                    _hovered ? AppTheme.primary : AppTheme.surfaceHigh,
-                child: Icon(
-                  Icons.play_arrow_rounded,
-                  color: _hovered
-                      ? const Color(0xFF1A0900)
-                      : AppTheme.primarySoft,
-                  size: 24,
+              if (!isCompact) ...[
+                const SizedBox(width: 12),
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor: _hovered
+                      ? AppTheme.primary
+                      : AppTheme.surfaceHigh,
+                  child: Icon(
+                    Icons.play_arrow_rounded,
+                    color: _hovered
+                        ? const Color(0xFF1A0900)
+                        : AppTheme.primarySoft,
+                    size: 24,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _DetailSkeleton extends StatelessWidget {
+  const _DetailSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final isMobile = MediaQuery.sizeOf(context).width < 720;
+    final hPad = isMobile ? 20.0 : 28.0;
+    return ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      children: [
+        ShimmerBox(
+          height: isMobile ? 452 : 460,
+          borderRadius: BorderRadius.zero,
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(hPad, 20, hPad, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const ShimmerBox(width: 96, height: 17),
+              const SizedBox(height: 14),
+              const ShimmerBox(height: 12),
+              const SizedBox(height: 8),
+              const ShimmerBox(height: 12),
+              const SizedBox(height: 8),
+              const ShimmerBox(width: 200, height: 12),
+              const SizedBox(height: 26),
+              const ShimmerBox(width: 80, height: 15),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  for (var i = 0; i < 4; i++) ...[
+                    const ShimmerBox(
+                      width: 66,
+                      height: 66,
+                      borderRadius: BorderRadius.all(Radius.circular(99)),
+                    ),
+                    if (i < 3) const SizedBox(width: 14),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

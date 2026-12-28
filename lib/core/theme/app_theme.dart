@@ -1,18 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class AppTheme {
   AppTheme._();
 
   // Infuse 影院级深色配色体系
-  static const Color background = Color(0xFF090B10);
-  static const Color surface = Color(0xFF12151E);
-  static const Color surfaceHigh = Color(0xFF1A1F2C);
+  static const Color background = Color(0xFF07090E);
+  static const Color surface = Color(0xFF11141C);
+  static const Color surfaceHigh = Color(0xFF1A1F2B);
+  static const Color surfaceHighest = Color(0xFF232938);
   static const Color primary = Color(0xFFFF7A2F);
   static const Color primarySoft = Color(0xFFFF9A5C);
   static const Color accentGold = Color(0xFFFBBF24);
   static const Color textPrimary = Color(0xFFF5F7FA);
   static const Color textSecondary = Color(0xFF8E95A5);
-  static const Color border = Color(0x18FFFFFF);
+  static const Color textTertiary = Color(0xFF646B7D);
+  static const Color border = Color(0x14FFFFFF);
+  static const Color borderStrong = Color(0x24FFFFFF);
   static const Color danger = Color(0xFFEF4444);
   static const Color success = Color(0xFF22C55E);
 
@@ -20,6 +24,16 @@ class AppTheme {
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
     colors: [primary, primarySoft],
+  );
+
+  static const SystemUiOverlayStyle overlayStyle = SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.light,
+    statusBarBrightness: Brightness.dark,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarDividerColor: Colors.transparent,
+    systemNavigationBarIconBrightness: Brightness.light,
+    systemNavigationBarContrastEnforced: false,
   );
 
   static ThemeData dark() {
@@ -42,27 +56,31 @@ class AppTheme {
       canvasColor: surface,
       cardColor: surface,
       dividerColor: border,
+      splashFactory: InkSparkle.splashFactory,
+      visualDensity: VisualDensity.standard,
       appBarTheme: const AppBarTheme(
         backgroundColor: background,
+        surfaceTintColor: Colors.transparent,
         foregroundColor: textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
+        systemOverlayStyle: overlayStyle,
         titleTextStyle: TextStyle(
           color: textPrimary,
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.2,
+          fontSize: 19,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.3,
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: Colors.transparent,
-        indicatorColor: primary.withValues(alpha: 0.2),
-        height: 66,
+        indicatorColor: Colors.transparent,
+        height: 58,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 11,
+            fontSize: 10.5,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
             color: selected ? primary : textSecondary,
           );
@@ -80,9 +98,18 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: border, width: 0.8),
         ),
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: primary,
+        selectionColor: primary.withValues(alpha: 0.32),
+        selectionHandleColor: primary,
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: primary,
+        linearMinHeight: 3,
       ),
       chipTheme: ChipThemeData(
         backgroundColor: surfaceHigh,
@@ -106,24 +133,28 @@ class AppTheme {
       bottomSheetTheme: const BottomSheetThemeData(
         backgroundColor: Colors.transparent,
         elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        modalBackgroundColor: Colors.transparent,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: surfaceHigh,
-        hintStyle: const TextStyle(color: textSecondary),
+        hintStyle: const TextStyle(color: textTertiary, fontSize: 14.5),
+        labelStyle: const TextStyle(color: textSecondary, fontSize: 13.5),
+        floatingLabelStyle: const TextStyle(color: primarySoft, fontSize: 13),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: border),
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: border, width: 0.8),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: border),
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: border, width: 0.8),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: primary, width: 1.5),
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: primary, width: 1.2),
         ),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -172,12 +203,13 @@ class AppTheme {
         ),
       ),
       snackBarTheme: SnackBarThemeData(
-        backgroundColor: surfaceHigh,
-        contentTextStyle: const TextStyle(color: textPrimary),
+        backgroundColor: surfaceHighest,
+        contentTextStyle: const TextStyle(color: textPrimary, fontSize: 13.5),
         behavior: SnackBarBehavior.floating,
+        insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: const BorderSide(color: border),
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: borderStrong),
         ),
       ),
     );

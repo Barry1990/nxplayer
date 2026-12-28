@@ -12,18 +12,18 @@ class MpvPlayerEngine implements PlayerEngine {
   bool _formatCheckedForCurrentMedia = false;
 
   MpvPlayerEngine({PlayerSettings? initialSettings})
-      : player = Player(
-          configuration: PlayerConfiguration(
-            bufferSize: (initialSettings?.cacheSizeMb ?? 64) * 1024 * 1024,
-            logLevel: MPVLogLevel.warn,
-          ),
-        ) {
+    : player = Player(
+        configuration: PlayerConfiguration(
+          bufferSize: (initialSettings?.cacheSizeMb ?? 64) * 1024 * 1024,
+          logLevel: MPVLogLevel.warn,
+        ),
+      ) {
     controller = VideoController(
       player,
       configuration: VideoControllerConfiguration(
         enableHardwareAcceleration:
             (initialSettings?.hwDecMode ?? HwDecMode.autoSafe) !=
-                HwDecMode.software,
+            HwDecMode.software,
       ),
     );
   }
@@ -50,19 +50,19 @@ class MpvPlayerEngine implements PlayerEngine {
   Stream<double> get rateStream => player.stream.rate;
 
   @override
-  Stream<List<EngineTrack>> get audioTracksStream =>
-      player.stream.tracks.map(
-        (tracks) => tracks.audio
-            .where((t) => t.id != 'auto' && t.id != 'no')
-            .map(
-              (t) => EngineTrack(
-                id: t.id,
-                title: t.title ?? '',
-                language: t.language,
-              ),
-            )
-            .toList(),
-      );
+  Stream<List<EngineTrack>> get audioTracksStream => player.stream.tracks.map(
+    (tracks) => tracks.audio
+        .where((t) => t.id != 'auto' && t.id != 'no')
+        .map(
+          (t) => EngineTrack(
+            id: t.id,
+            title: t.title ?? '',
+            language: t.language,
+            isDefault: t.isDefault ?? false,
+          ),
+        )
+        .toList(),
+  );
 
   @override
   Stream<List<EngineTrack>> get subtitleTracksStream =>
@@ -78,6 +78,7 @@ class MpvPlayerEngine implements PlayerEngine {
               title: t.title ?? '',
               language: t.language,
               isExternal: t.uri,
+              isDefault: t.isDefault ?? false,
             ),
           );
         }
@@ -88,11 +89,12 @@ class MpvPlayerEngine implements PlayerEngine {
   Stream<EngineTrack?> get activeAudioTrackStream =>
       player.stream.track.map((t) {
         final audio = t.audio;
-        if (audio.id == 'no') return null;
+        if (audio.id == 'no' || audio.id == 'auto') return null;
         return EngineTrack(
           id: audio.id,
           title: audio.title ?? '',
           language: audio.language,
+          isDefault: audio.isDefault ?? false,
         );
       });
 
@@ -103,11 +105,13 @@ class MpvPlayerEngine implements PlayerEngine {
         if (sub.id == 'no') {
           return const EngineTrack(id: 'no', title: '关闭', isNone: true);
         }
+        if (sub.id == 'auto') return null;
         return EngineTrack(
           id: sub.id,
           title: sub.title ?? '',
           language: sub.language,
           isExternal: sub.uri,
+          isDefault: sub.isDefault ?? false,
         );
       });
 
@@ -137,7 +141,11 @@ class MpvPlayerEngine implements PlayerEngine {
       await _safeSetProperty(platform, 'cache', 'yes');
       final bytes = settings.cacheSizeMb * 1024 * 1024;
       await _safeSetProperty(platform, 'demuxer-max-bytes', '$bytes');
-      await _safeSetProperty(platform, 'demuxer-max-back-bytes', '${bytes ~/ 4}');
+      await _safeSetProperty(
+        platform,
+        'demuxer-max-back-bytes',
+        '${bytes ~/ 4}',
+      );
       await _safeSetProperty(platform, 'sub-auto', 'fuzzy');
       await _safeSetProperty(platform, 'ytdl', 'no');
       // HLS / m3u8 多 TS 分片时长解析与安全 Seek 优化
@@ -224,7 +232,8 @@ class MpvPlayerEngine implements PlayerEngine {
     final platform = player.platform;
     if (platform is NativePlayer) {
       await _refreshFileFormatIfNeeded();
-      final isHlsOrTs = _currentFileFormat.contains('hls') ||
+      final isHlsOrTs =
+          _currentFileFormat.contains('hls') ||
           _currentFileFormat.contains('mpegts');
       // 对 HLS / MPEG-TS 使用关键帧安全 Seek，避免 hr-seek 在回拖时因 PTS 偏移过冲到后面分片
       await _safeSetProperty(platform, 'hr-seek', isHlsOrTs ? 'no' : 'default');
@@ -268,11 +277,7 @@ class MpvPlayerEngine implements PlayerEngine {
     String? language,
   }) async {
     await player.setSubtitleTrack(
-      SubtitleTrack.uri(
-        url,
-        title: title,
-        language: language,
-      ),
+      SubtitleTrack.uri(url, title: title, language: language),
     );
   }
 
@@ -303,7 +308,9 @@ class MpvPlayerEngine implements PlayerEngine {
     String cleanVideoCodec(String format, String codec) {
       final fmt = format.trim();
       if (fmt.isNotEmpty) return fmt;
-      final cleaned = codec.replaceAll(RegExp(r'\s*\(\(null\)\)\s*'), ' ').trim();
+      final cleaned = codec
+          .replaceAll(RegExp(r'\s*\(\(null\)\)\s*'), ' ')
+          .trim();
       return cleaned.isEmpty ? '-' : cleaned;
     }
 
