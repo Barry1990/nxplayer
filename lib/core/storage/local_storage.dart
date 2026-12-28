@@ -12,6 +12,7 @@ class LocalStorage {
   static const _deviceIdKey = 'nxplayer_device_id';
   static const _playerSettingsKey = 'nxplayer_player_settings';
   static const _recentSearchesKey = 'nxplayer_recent_searches';
+  static const _tmdbSettingsKey = 'nxplayer_tmdb_settings';
 
   final SharedPreferences _prefs;
 
@@ -111,5 +112,27 @@ class LocalStorage {
 
   Future<void> clearBaiduProgress(String serverId) async {
     await _prefs.remove(_baiduProgressKey(serverId));
+  }
+
+  // ---------- 刮削缓存与 TMDB 设置 ----------
+
+  static String _scrapeCacheKey(String serverId) =>
+      'nxplayer_scrape_cache_$serverId';
+
+  String? loadScrapeCacheRaw(String serverId) =>
+      _prefs.getString(_scrapeCacheKey(serverId));
+
+  Future<void> saveScrapeCacheRaw(String serverId, String json) async {
+    await _prefs.setString(_scrapeCacheKey(serverId), json);
+  }
+
+  Future<void> clearScrapeCache(String serverId) async {
+    await _prefs.remove(_scrapeCacheKey(serverId));
+  }
+
+  String? loadTmdbSettingsRaw() => _prefs.getString(_tmdbSettingsKey);
+
+  Future<void> saveTmdbSettingsRaw(String json) async {
+    await _prefs.setString(_tmdbSettingsKey, json);
   }
 }

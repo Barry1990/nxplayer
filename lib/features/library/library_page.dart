@@ -40,6 +40,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     super.initState();
     _scrollController.addListener(_onScroll);
     _fetchFirstPage();
+    // 后台刮削完成后静默刷新海报/标题
+    ref.listenManual(scrapeRevisionProvider, (_, _) {
+      if (!mounted || _loading) return;
+      _fetchFirstPage(silent: true);
+    });
   }
 
   @override
@@ -55,14 +60,16 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     }
   }
 
-  Future<void> _fetchFirstPage() async {
+  Future<void> _fetchFirstPage({bool silent = false}) async {
     final provider = ref.read(mediaServerProvider);
     if (provider == null) return;
 
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
 
     try {
       final page = await provider.getItems(

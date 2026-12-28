@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/storage/local_storage.dart';
@@ -6,6 +9,8 @@ import '../data/baidupan/baidu_oauth.dart';
 import '../data/baidupan/baidu_pan_provider.dart';
 import '../data/baidupan/baidu_token_store.dart';
 import '../data/emby/emby_provider.dart';
+import '../data/scraping/scrape_store.dart';
+import '../data/scraping/tmdb_config.dart';
 import '../domain/models/media_item.dart';
 import '../domain/models/player_settings.dart';
 import '../domain/models/server_config.dart';
@@ -54,6 +59,7 @@ class ServerListNotifier extends Notifier<List<ServerConfig>> {
         }
         await storage.clearBaiduCache(server.id);
         await storage.clearBaiduProgress(server.id);
+        await storage.clearScrapeCache(server.id);
       }
     }
 
@@ -116,6 +122,160 @@ final baiduOAuthProvider = Provider<BaiduOAuthService>((ref) {
   return BaiduOAuthService(config: ref.watch(baiduConfigProvider));
 });
 
+// ---------------------------------------------------------------------------
+// TMDB 刮削配置与状态
+// ---------------------------------------------------------------------------
+
+class TmdbSettingsNotifier extends Notifier<TmdbSettings> {
+  @override
+  TmdbSettings build() {
+    final raw = ref.watch(localStorageProvider).loadTmdbSettingsRaw();
+    if (raw == null || raw.isEmpty) return const TmdbSettings();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) return TmdbSettings.fromJson(decoded);
+    } catch (_) {
+      // 损坏的设置忽略，回退到构建期配置
+    }
+    return const TmdbSettings();
+  }
+
+  Future<void> update({
+    String? apiKey,
+    String? apiBase,
+    String? imageBase,
+  }) async {
+    final next = TmdbSettings(
+      apiKey: apiKey ?? state.apiKey,
+      apiBase: apiBase ?? state.apiBase,
+      imageBase: imageBase ?? state.imageBase,
+    );
+    state = next;
+    await ref
+        .read(localStorageProvider)
+        .saveTmdbSettingsRaw(jsonEncode(next.toJson()));
+  }
+}
+
+final tmdbSettingsProvider =
+    NotifierProvider<TmdbSettingsNotifier, TmdbSettings>(
+  TmdbSettingsNotifier.new,
+);
+
+final tmdbConfigProvider = Provider<TmdbConfig>((ref) {
+  final settings = ref.watch(tmdbSettingsProvider);
+  return TmdbConfig.resolve(settings: settings);
+});
+
+/// 刮削缓存版本号：后台刮削有更新时递增，驱动 feed/详情刷新。
+class ScrapeRevisionNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state = state + 1;
+}
+
+final scrapeRevisionProvider =
+    NotifierProvider<ScrapeRevisionNotifier, int>(ScrapeRevisionNotifier.new);
+
+class ScrapeStatus {
+  final bool running;
+  final int total;
+  final int done;
+  final int matched;
+  final int notFound;
+  final int failed;
+  final String? currentTitle;
+  final String? error;
+  final bool lastRunCompleted;
+
+  const ScrapeStatus({
+    this.running = false,
+    this.total = 0,
+    this.done = 0,
+    this.matched = 0,
+    this.notFound = 0,
+    this.failed = 0,
+    this.currentTitle,
+    this.error,
+    this.lastRunCompleted = false,
+  });
+
+  static const idle = ScrapeStatus();
+}
+
+/// 后台刮削控制器：自动触发待刮削项，并暴露进度供设置页展示。
+class ScrapeStatusNotifier extends Notifier<ScrapeStatus> {
+  bool _running = false;
+  String _lastConfigSignature = '';
+
+  @override
+  ScrapeStatus build() => ScrapeStatus.idle;
+
+  Future<void> ensureScraped({bool force = false}) async {
+    if (_running) return;
+    final config = ref.read(tmdbConfigProvider);
+    if (!config.isConfigured) return;
+    final provider = ref.read(mediaServerProvider);
+    if (provider is! BaiduPanProvider) return;
+
+    final signature = '${config.apiKey}|${config.apiBase}';
+    if (signature != _lastConfigSignature) {
+      _lastConfigSignature = signature;
+      state = ScrapeStatus.idle;
+    }
+    if (!provider.hasPendingScrape(force: force)) return;
+    // 上一次自动运行有失败或鉴权错误时，不因首页刷新而立即重复重试
+    if (!force &&
+        state.lastRunCompleted &&
+        (state.error != null || state.failed > 0)) {
+      return;
+    }
+
+    _running = true;
+    state = const ScrapeStatus(running: true);
+    try {
+      final summary = await provider.scrapePending(
+        force: force,
+        onProgress: (p) {
+          state = ScrapeStatus(
+            running: true,
+            total: p.total,
+            done: p.done,
+            matched: p.matched,
+            notFound: p.notFound,
+            failed: p.failed,
+            currentTitle: p.currentTitle,
+          );
+        },
+      );
+      state = ScrapeStatus(
+        running: false,
+        total: summary.total,
+        done: summary.total - summary.failed,
+        matched: summary.matched,
+        notFound: summary.notFound,
+        failed: summary.failed,
+        error: summary.error,
+        lastRunCompleted: true,
+      );
+    } catch (e) {
+      state = ScrapeStatus(
+        running: false,
+        error: '$e',
+        lastRunCompleted: true,
+      );
+    } finally {
+      _running = false;
+    }
+  }
+}
+
+final scrapeStatusProvider =
+    NotifierProvider<ScrapeStatusNotifier, ScrapeStatus>(
+  ScrapeStatusNotifier.new,
+);
+
 final mediaServerProvider = Provider<MediaServerProvider?>((ref) {
   final server = ref.watch(activeServerProvider);
   if (server == null || !server.isAuthenticated) return null;
@@ -125,11 +285,15 @@ final mediaServerProvider = Provider<MediaServerProvider?>((ref) {
     case ServerType.emby:
       return EmbyProvider(config: server, deviceId: deviceId);
     case ServerType.baiduPan:
+      final storage = ref.watch(localStorageProvider);
       return createBaiduPanProvider(
         config: server,
-        storage: ref.watch(localStorageProvider),
+        storage: storage,
         tokenStore: ref.watch(baiduTokenStoreProvider),
         oauth: ref.watch(baiduOAuthProvider),
+        tmdbConfig: ref.watch(tmdbConfigProvider),
+        scrapeStore: ScrapeStore(storage: storage, serverId: server.id),
+        onScrapeChanged: () => ref.read(scrapeRevisionProvider.notifier).bump(),
       );
     case ServerType.jellyfin:
     case ServerType.plex:
@@ -184,6 +348,7 @@ class HomeFeedData {
 }
 
 final homeFeedProvider = FutureProvider<HomeFeedData?>((ref) async {
+  ref.watch(scrapeRevisionProvider);
   final provider = ref.watch(mediaServerProvider);
   if (provider == null) return null;
 
@@ -206,6 +371,15 @@ final homeFeedProvider = FutureProvider<HomeFeedData?>((ref) async {
     }),
   );
 
+  // 有 TMDB 配置时自动在后台刮削待处理条目，完成后通过 revision 刷新
+  if (provider is BaiduPanProvider &&
+      ref.read(tmdbConfigProvider).isConfigured) {
+    final controller = ref.read(scrapeStatusProvider.notifier);
+    Future<void>.microtask(() {
+      unawaited(controller.ensureScraped());
+    });
+  }
+
   return HomeFeedData(
     resumeItems: resumeItems,
     libraries: libraries,
@@ -215,6 +389,7 @@ final homeFeedProvider = FutureProvider<HomeFeedData?>((ref) async {
 
 final itemDetailProvider =
     FutureProvider.family<MediaItem, String>((ref, itemId) async {
+  ref.watch(scrapeRevisionProvider);
   final provider = ref.watch(mediaServerProvider);
   if (provider == null) {
     throw StateError('尚未连接媒体服务器');
@@ -224,6 +399,7 @@ final itemDetailProvider =
 
 final seasonsProvider =
     FutureProvider.family<List<MediaItem>, String>((ref, seriesId) async {
+  ref.watch(scrapeRevisionProvider);
   final provider = ref.watch(mediaServerProvider);
   if (provider == null) return [];
   return provider.getSeasons(seriesId);
@@ -231,6 +407,7 @@ final seasonsProvider =
 
 final episodesProvider = FutureProvider.family<List<MediaItem>,
     ({String seriesId, String? seasonId})>((ref, args) async {
+  ref.watch(scrapeRevisionProvider);
   final provider = ref.watch(mediaServerProvider);
   if (provider == null) return [];
   return provider.getEpisodes(
@@ -241,6 +418,7 @@ final episodesProvider = FutureProvider.family<List<MediaItem>,
 
 final similarItemsProvider =
     FutureProvider.family<List<MediaItem>, String>((ref, itemId) async {
+  ref.watch(scrapeRevisionProvider);
   final provider = ref.watch(mediaServerProvider);
   if (provider == null) return [];
   return provider.getSimilarItems(itemId, limit: 12);

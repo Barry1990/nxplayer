@@ -90,6 +90,23 @@ void main() {
       expect(parsed.techInfo.audioLabel, 'AAC');
     });
 
+    test('解析圆括号内发布组与多标签后缀', () {
+      final parsed = parseMediaName(
+        'Frozen (2013) (2160p BluRay x265 10bit HDR Tigole).mkv',
+      );
+      expect(parsed.title, 'Frozen');
+      expect(parsed.year, 2013);
+      expect(parsed.techInfo.resolution, '4K');
+      expect(parsed.techInfo.videoCodec, 'H.265');
+      expect(parsed.techInfo.dynamicRange, 'HDR');
+
+      final parsed2 = parseMediaName(
+        'Frozen (2013) (2160p BluRay x265 10bit HDR AAC 7.1 Tigole).mkv',
+      );
+      expect(parsed2.title, 'Frozen');
+      expect(parsed2.techInfo.audioLabel, 'AAC');
+    });
+
     test('带年份的剧集文件名', () {
       final parsed = parseMediaName('绝命毒师.2023.S02E05.720p.mkv');
       expect(parsed.title, '绝命毒师');

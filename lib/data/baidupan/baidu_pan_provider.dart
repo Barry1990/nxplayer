@@ -6,6 +6,11 @@ import '../../domain/models/media_item.dart';
 import '../../domain/models/playback_info.dart';
 import '../../domain/models/server_config.dart';
 import '../../domain/providers/media_server_provider.dart';
+import '../../domain/scraping/scrape_entry.dart';
+import '../scraping/scrape_store.dart';
+import '../scraping/scraper.dart';
+import '../scraping/tmdb_client.dart';
+import '../scraping/tmdb_config.dart';
 import 'baidu_catalog.dart';
 import 'baidu_exceptions.dart';
 import 'baidu_oauth.dart';
@@ -38,6 +43,44 @@ class BaiduScanResult {
   });
 }
 
+/// 刮削进度回调数据。
+class ScrapeProgress {
+  final int total;
+  final int done;
+  final int matched;
+  final int notFound;
+  final int failed;
+  final String currentTitle;
+
+  const ScrapeProgress({
+    required this.total,
+    required this.done,
+    required this.matched,
+    required this.notFound,
+    required this.failed,
+    this.currentTitle = '',
+  });
+}
+
+/// 一次刮削运行的汇总结果。
+class ScrapeRunSummary {
+  final int total;
+  final int matched;
+  final int notFound;
+  final int failed;
+  final String? error;
+
+  const ScrapeRunSummary({
+    required this.total,
+    required this.matched,
+    required this.notFound,
+    required this.failed,
+    this.error,
+  });
+
+  bool get didWork => matched + notFound > 0;
+}
+
 class _CachedBaiduMeta {
   final BaiduFileMeta meta;
   final int fetchedAtMs;
@@ -53,24 +96,44 @@ class BaiduPanProvider implements MediaServerProvider {
   static const int _scanPacingMs = 300;
   static const int _maxPagesPerRoot = 200;
   static const String _playbackUserAgent = 'pan.baidu.com';
+  static const int _scrapeTtlMs = 30 * 24 * 60 * 60 * 1000;
+  static const int _notFoundRetryMs = 7 * 24 * 60 * 60 * 1000;
 
   @override
   final ServerConfig config;
   final BaiduPanClient client;
   final BaiduTokenManager tokenManager;
   final LocalStorage storage;
+  final TmdbConfig tmdbConfig;
+  final ScrapeStore? scrapeStore;
+  final void Function()? onScrapeChanged;
 
   BaiduCatalogCache? _cache;
   BaiduCatalogIndex? _index;
   Map<int, BaiduProgressEntry>? _progress;
   final Map<int, _CachedBaiduMeta> _metaCache = {};
+  int _lastScrapeNotifyMs = 0;
 
   BaiduPanProvider({
     required this.config,
     required this.client,
     required this.tokenManager,
     required this.storage,
+    this.tmdbConfig = const TmdbConfig(
+      apiKey: '',
+      apiBase: TmdbConfig.defaultApiBase,
+      imageBase: TmdbConfig.defaultImageBase,
+    ),
+    this.scrapeStore,
+    this.onScrapeChanged,
   });
+
+  String get _imageBase => tmdbConfig.normalizedImageBase;
+
+  ScrapeEntry? _movieMeta(int fsId) => scrapeStore?.get('movie:$fsId');
+
+  ScrapeEntry? _seriesMeta(String seriesKey) =>
+      scrapeStore?.get('series:$seriesKey');
 
   @override
   Map<String, String> get playbackHeaders =>
@@ -238,9 +301,32 @@ class BaiduPanProvider implements MediaServerProvider {
       String? cover;
       final seriesList = index.seriesByRoot[root] ?? const <BaiduSeriesEntry>[];
       for (final s in seriesList) {
-        if (s.posterUrl != null && s.posterUrl!.isNotEmpty) {
-          cover = s.posterUrl;
+        final meta = _seriesMeta(s.key);
+        final tmdbCover = meta?.backdropUrl(_imageBase) ??
+            meta?.posterUrl(_imageBase, size: 'w780');
+        if (tmdbCover != null && tmdbCover.isNotEmpty) {
+          cover = tmdbCover;
           break;
+        }
+      }
+      if (cover == null) {
+        final movieList = index.moviesByRoot[root] ?? const <BaiduMovieEntry>[];
+        for (final m in movieList) {
+          final meta = _movieMeta(m.record.fsId);
+          final tmdbCover = meta?.backdropUrl(_imageBase) ??
+              meta?.posterUrl(_imageBase, size: 'w780');
+          if (tmdbCover != null && tmdbCover.isNotEmpty) {
+            cover = tmdbCover;
+            break;
+          }
+        }
+      }
+      if (cover == null) {
+        for (final s in seriesList) {
+          if (s.posterUrl != null && s.posterUrl!.isNotEmpty) {
+            cover = s.posterUrl;
+            break;
+          }
         }
       }
       if (cover == null) {
@@ -275,11 +361,29 @@ class BaiduPanProvider implements MediaServerProvider {
     }
 
     for (final movie in index.allMovies) {
-      consider(buildBaiduMovieItem(movie, progress), movie.record.fsId);
+      consider(
+        buildBaiduMovieItem(
+          movie,
+          progress,
+          meta: _movieMeta(movie.record.fsId),
+          imageBase: _imageBase,
+        ),
+        movie.record.fsId,
+      );
     }
     for (final series in index.allSeries) {
+      final meta = _seriesMeta(series.key);
       for (final ep in series.episodes) {
-        consider(buildBaiduEpisodeItem(ep, series, progress), ep.record.fsId);
+        consider(
+          buildBaiduEpisodeItem(
+            ep,
+            series,
+            progress,
+            meta: meta,
+            imageBase: _imageBase,
+          ),
+          ep.record.fsId,
+        );
       }
     }
     entries.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
@@ -300,11 +404,23 @@ class BaiduPanProvider implements MediaServerProvider {
     for (final movie in index.moviesByRoot[root] ?? const <BaiduMovieEntry>[]) {
       entries.add((
         mtime: movie.record.mtime,
-        item: buildBaiduMovieItem(movie, progress),
+        item: buildBaiduMovieItem(
+          movie,
+          progress,
+          meta: _movieMeta(movie.record.fsId),
+          imageBase: _imageBase,
+        ),
       ));
     }
     for (final series in index.seriesByRoot[root] ?? const <BaiduSeriesEntry>[]) {
-      entries.add((mtime: series.latestMtime, item: buildBaiduSeriesItem(series)));
+      entries.add((
+        mtime: series.latestMtime,
+        item: buildBaiduSeriesItem(
+          series,
+          meta: _seriesMeta(series.key),
+          imageBase: _imageBase,
+        ),
+      ));
     }
     entries.sort((a, b) => b.mtime.compareTo(a.mtime));
     return entries.take(limit).map((e) => e.item).toList();
@@ -333,20 +449,27 @@ class BaiduPanProvider implements MediaServerProvider {
     if (root == null) return const [];
     final index = _getIndex();
     final progress = _getProgress();
-    final entries = <({int mtime, int? year, MediaItem item})>[];
+    final entries = <({int mtime, MediaItem item})>[];
 
     for (final movie in index.moviesByRoot[root] ?? const <BaiduMovieEntry>[]) {
       entries.add((
         mtime: movie.record.mtime,
-        year: movie.parsed.year,
-        item: buildBaiduMovieItem(movie, progress),
+        item: buildBaiduMovieItem(
+          movie,
+          progress,
+          meta: _movieMeta(movie.record.fsId),
+          imageBase: _imageBase,
+        ),
       ));
     }
     for (final series in index.seriesByRoot[root] ?? const <BaiduSeriesEntry>[]) {
       entries.add((
         mtime: series.latestMtime,
-        year: series.year,
-        item: buildBaiduSeriesItem(series),
+        item: buildBaiduSeriesItem(
+          series,
+          meta: _seriesMeta(series.key),
+          imageBase: _imageBase,
+        ),
       ));
     }
 
@@ -357,13 +480,19 @@ class BaiduPanProvider implements MediaServerProvider {
         );
       case MediaSortOption.premiereDateDesc:
         entries.sort((a, b) {
-          final byYear = (b.year ?? 0).compareTo(a.year ?? 0);
+          final byYear =
+              (b.item.productionYear ?? 0).compareTo(a.item.productionYear ?? 0);
           if (byYear != 0) return byYear;
           return b.mtime.compareTo(a.mtime);
         });
       case MediaSortOption.communityRatingDesc:
+        entries.sort((a, b) {
+          final byRating = (b.item.communityRating ?? 0)
+              .compareTo(a.item.communityRating ?? 0);
+          if (byRating != 0) return byRating;
+          return b.mtime.compareTo(a.mtime);
+        });
       case MediaSortOption.dateCreatedDesc:
-        // 百度网盘无评分数据，评分排序回退为最近添加
         entries.sort((a, b) => b.mtime.compareTo(a.mtime));
     }
     return entries.map((e) => e.item).toList();
@@ -381,9 +510,18 @@ class BaiduPanProvider implements MediaServerProvider {
     final entries = <({int score, int mtime, MediaItem item})>[];
 
     for (final movie in index.allMovies) {
-      final item = buildBaiduMovieItem(movie, progress);
-      final titleMatch = item.name.toLowerCase().contains(q);
-      final fileMatch = movie.record.name.toLowerCase().contains(q);
+      final meta = _movieMeta(movie.record.fsId);
+      final item = buildBaiduMovieItem(
+        movie,
+        progress,
+        meta: meta,
+        imageBase: _imageBase,
+      );
+      final titleMatch = _haystackMatches([item.name, ...?meta?.searchAliases], q);
+      final fileMatch = _haystackMatches(
+        [movie.parsed.title, movie.record.name],
+        q,
+      );
       if (!titleMatch && !fileMatch) continue;
       entries.add((
         score: titleMatch ? 0 : 1,
@@ -392,13 +530,33 @@ class BaiduPanProvider implements MediaServerProvider {
       ));
     }
     for (final series in index.allSeries) {
-      final titleMatch = series.title.toLowerCase().contains(q);
+      final meta = _seriesMeta(series.key);
+      final item = buildBaiduSeriesItem(
+        series,
+        meta: meta,
+        imageBase: _imageBase,
+      );
+      final titleMatch = _haystackMatches(
+        [series.title, item.name, ...?meta?.searchAliases],
+        q,
+      );
       var episodeMatch = false;
       if (!titleMatch) {
         for (final e in series.episodes) {
-          if (e.record.name.toLowerCase().contains(q)) {
+          if (_haystackMatches([e.record.name], q)) {
             episodeMatch = true;
             break;
+          }
+        }
+        if (!episodeMatch && meta != null) {
+          for (final season in meta.episodes.values) {
+            for (final ep in season.values) {
+              if (ep.name != null && _haystackMatches([ep.name!], q)) {
+                episodeMatch = true;
+                break;
+              }
+            }
+            if (episodeMatch) break;
           }
         }
       }
@@ -406,7 +564,7 @@ class BaiduPanProvider implements MediaServerProvider {
       entries.add((
         score: titleMatch ? 0 : 1,
         mtime: series.latestMtime,
-        item: buildBaiduSeriesItem(series),
+        item: item,
       ));
     }
     entries.sort((a, b) {
@@ -415,6 +573,19 @@ class BaiduPanProvider implements MediaServerProvider {
       return b.mtime.compareTo(a.mtime);
     });
     return entries.take(limit).map((e) => e.item).toList();
+  }
+
+  bool _haystackMatches(Iterable<String> haystack, String query) {
+    final q = query.toLowerCase();
+    final compactQ = q.replaceAll(RegExp(r'\s+'), ' ');
+    for (final raw in haystack) {
+      final text = raw.toLowerCase();
+      if (text.contains(q)) return true;
+      if (text.replaceAll(RegExp(r'[._]+'), ' ').contains(compactQ)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -428,11 +599,24 @@ class BaiduPanProvider implements MediaServerProvider {
       if (ep != null) {
         final key = index.seriesKeyByFsId[fsId];
         final series = key != null ? index.seriesByKey[key] : null;
-        if (series != null) return buildBaiduEpisodeItem(ep, series, progress);
+        if (series != null) {
+          return buildBaiduEpisodeItem(
+            ep,
+            series,
+            progress,
+            meta: _seriesMeta(series.key),
+            imageBase: _imageBase,
+          );
+        }
       }
       for (final movie in index.allMovies) {
         if (movie.record.fsId == fsId) {
-          return buildBaiduMovieItem(movie, progress);
+          return buildBaiduMovieItem(
+            movie,
+            progress,
+            meta: _movieMeta(fsId),
+            imageBase: _imageBase,
+          );
         }
       }
       throw StateError('未找到该视频，可能已被删除或尚未完成扫描');
@@ -441,14 +625,27 @@ class BaiduPanProvider implements MediaServerProvider {
     final seriesKey = baiduSeriesKey(itemId);
     if (seriesKey != null) {
       final series = index.seriesByKey[seriesKey];
-      if (series != null) return buildBaiduSeriesItem(series);
+      if (series != null) {
+        return buildBaiduSeriesItem(
+          series,
+          meta: _seriesMeta(seriesKey),
+          imageBase: _imageBase,
+        );
+      }
       throw StateError('未找到该剧集，请重新扫描网盘');
     }
 
     final seasonRef = parseBaiduSeasonId(itemId);
     if (seasonRef != null) {
       final series = index.seriesByKey[seasonRef.seriesKey];
-      if (series != null) return buildBaiduSeasonItem(series, seasonRef.season);
+      if (series != null) {
+        return buildBaiduSeasonItem(
+          series,
+          seasonRef.season,
+          meta: _seriesMeta(seasonRef.seriesKey),
+          imageBase: _imageBase,
+        );
+      }
       throw StateError('未找到该季，请重新扫描网盘');
     }
 
@@ -469,7 +666,17 @@ class BaiduPanProvider implements MediaServerProvider {
         if (b == 0 && a != 0) return -1;
         return a.compareTo(b);
       });
-    return seasons.map((s) => buildBaiduSeasonItem(series, s)).toList();
+    final meta = _seriesMeta(key);
+    return seasons
+        .map(
+          (s) => buildBaiduSeasonItem(
+            series,
+            s,
+            meta: meta,
+            imageBase: _imageBase,
+          ),
+        )
+        .toList();
   }
 
   @override
@@ -498,13 +705,243 @@ class BaiduPanProvider implements MediaServerProvider {
         return a.episode.compareTo(b.episode);
       });
     return episodes
-        .map((e) => buildBaiduEpisodeItem(e, series, progress))
+        .map(
+          (e) => buildBaiduEpisodeItem(
+            e,
+            series,
+            progress,
+            meta: _seriesMeta(key),
+            imageBase: _imageBase,
+          ),
+        )
         .toList();
   }
 
   @override
   Future<List<MediaItem>> getSimilarItems(String itemId, {int limit = 12}) async {
-    return const [];
+    final index = _getIndex();
+    final progress = _getProgress();
+    ScrapeEntry? selfMeta;
+    final fsId = parseBaiduPlayableId(itemId);
+    if (fsId != null) {
+      final ep = index.episodesByFsId[fsId];
+      if (ep != null) {
+        final seriesKey = index.seriesKeyByFsId[fsId];
+        if (seriesKey != null) selfMeta = _seriesMeta(seriesKey);
+      } else {
+        selfMeta = _movieMeta(fsId);
+      }
+    } else {
+      final seriesKey = baiduSeriesKey(itemId);
+      if (seriesKey != null) selfMeta = _seriesMeta(seriesKey);
+      final seasonRef = parseBaiduSeasonId(itemId);
+      if (seasonRef != null) selfMeta = _seriesMeta(seasonRef.seriesKey);
+    }
+    if (selfMeta == null || !selfMeta.isMatched) return const [];
+    final recIds = selfMeta.recommendationIds.toSet();
+    if (recIds.isEmpty) return const [];
+    final selfTmdbId = selfMeta.tmdbId;
+    final results = <MediaItem>[];
+    if (selfMeta.isTv) {
+      for (final series in index.allSeries) {
+        if (results.length >= limit) break;
+        final meta = _seriesMeta(series.key);
+        if (meta == null || !meta.isMatched) continue;
+        if (meta.tmdbId == selfTmdbId || !recIds.contains(meta.tmdbId)) continue;
+        results.add(
+          buildBaiduSeriesItem(series, meta: meta, imageBase: _imageBase),
+        );
+      }
+    } else {
+      for (final movie in index.allMovies) {
+        if (results.length >= limit) break;
+        final meta = _movieMeta(movie.record.fsId);
+        if (meta == null || !meta.isMatched) continue;
+        if (meta.tmdbId == selfTmdbId || !recIds.contains(meta.tmdbId)) continue;
+        results.add(
+          buildBaiduMovieItem(
+            movie,
+            progress,
+            meta: meta,
+            imageBase: _imageBase,
+          ),
+        );
+      }
+    }
+    return results;
+  }
+
+  // -------------------------------------------------------------------------
+  // TMDB 刮削
+  // -------------------------------------------------------------------------
+
+  List<ScrapeTarget> _scrapeTargets() {
+    final index = _getIndex();
+    final targets = <ScrapeTarget>[];
+    for (final movie in index.allMovies) {
+      final record = movie.record;
+      final parsed = movie.parsed;
+      final fallbackName = record.name
+          .replaceFirst(RegExp(r'\.[A-Za-z0-9]{2,5}$'), '')
+          .trim();
+      final title = parsed.title.trim().isNotEmpty
+          ? parsed.title.trim()
+          : fallbackName;
+      targets.add(
+        ScrapeTarget(
+          key: 'movie:${record.fsId}',
+          isTv: false,
+          title: title,
+          year: parsed.year,
+        ),
+      );
+    }
+    for (final series in index.allSeries) {
+      final wanted = <int, Set<int>>{};
+      for (final e in series.episodes) {
+        wanted.putIfAbsent(e.season, () => <int>{}).add(e.episode);
+      }
+      targets.add(
+        ScrapeTarget(
+          key: 'series:${series.key}',
+          isTv: true,
+          title: series.title,
+          year: series.year,
+          wantedEpisodes: wanted,
+        ),
+      );
+    }
+    return targets;
+  }
+
+  bool _needsScrape(ScrapeTarget target, {required bool force}) {
+    final store = scrapeStore;
+    if (store == null) return false;
+    if (force) return true;
+    final entry = store.get(target.key);
+    if (entry == null) return true;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final age = now - entry.matchedAtMs;
+    if (entry.notFound) {
+      return age > _notFoundRetryMs ||
+          entry.sourceTitle != target.title ||
+          entry.sourceYear != target.year;
+    }
+    if (!entry.isMatched) return true;
+    if (age > _scrapeTtlMs) return true;
+    if (entry.sourceTitle != target.title || entry.sourceYear != target.year) {
+      return true;
+    }
+    if (target.isTv && !entry.coversEpisodes(target.wantedEpisodes)) return true;
+    return false;
+  }
+
+  /// 是否存在待刮削目标（纯本地判断，不发起网络请求）。
+  bool hasPendingScrape({bool force = false}) {
+    if (!tmdbConfig.isConfigured || scrapeStore == null) return false;
+    for (final target in _scrapeTargets()) {
+      if (_needsScrape(target, force: force)) return true;
+    }
+    return false;
+  }
+
+  void _notifyScrapeChanged({bool force = false}) {
+    final cb = onScrapeChanged;
+    if (cb == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (!force && now - _lastScrapeNotifyMs < 900) return;
+    _lastScrapeNotifyMs = now;
+    cb();
+  }
+
+  /// 后台刮削待处理目标（自动流程调用）；`force` 为全量重新匹配。
+  Future<ScrapeRunSummary> scrapePending({
+    bool force = false,
+    void Function(ScrapeProgress progress)? onProgress,
+  }) async {
+    if (!tmdbConfig.isConfigured) {
+      return const ScrapeRunSummary(
+        total: 0,
+        matched: 0,
+        notFound: 0,
+        failed: 0,
+        error: '未配置 TMDB API Key',
+      );
+    }
+    final store = scrapeStore;
+    if (store == null) {
+      return const ScrapeRunSummary(
+        total: 0,
+        matched: 0,
+        notFound: 0,
+        failed: 0,
+        error: '刮削缓存不可用',
+      );
+    }
+    final targets = _scrapeTargets()
+        .where((t) => _needsScrape(t, force: force))
+        .toList();
+    if (targets.isEmpty) {
+      return const ScrapeRunSummary(
+        total: 0,
+        matched: 0,
+        notFound: 0,
+        failed: 0,
+      );
+    }
+
+    final scraper = Scraper(client: TmdbClient(config: tmdbConfig));
+    var done = 0;
+    var matched = 0;
+    var notFound = 0;
+    var failed = 0;
+    String? error;
+
+    void report(String currentTitle) {
+      onProgress?.call(
+        ScrapeProgress(
+          total: targets.length,
+          done: done,
+          matched: matched,
+          notFound: notFound,
+          failed: failed,
+          currentTitle: currentTitle,
+        ),
+      );
+    }
+
+    for (final target in targets) {
+      report(target.title);
+      try {
+        final entry = await scraper.scrape(target);
+        await store.put(target.key, entry);
+        done++;
+        if (entry.isMatched) {
+          matched++;
+        } else {
+          notFound++;
+        }
+        _notifyScrapeChanged();
+      } on TmdbException catch (e) {
+        if (e.isAuthError) {
+          error = e.message;
+          break;
+        }
+        failed++;
+        _notifyScrapeChanged();
+      } catch (_) {
+        failed++;
+      }
+    }
+    report('');
+    if (done > 0) _notifyScrapeChanged(force: true);
+    return ScrapeRunSummary(
+      total: targets.length,
+      matched: matched,
+      notFound: notFound,
+      failed: failed,
+      error: error,
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -740,6 +1177,9 @@ BaiduPanProvider createBaiduPanProvider({
   required LocalStorage storage,
   required BaiduTokenStore tokenStore,
   required BaiduOAuthService oauth,
+  TmdbConfig? tmdbConfig,
+  ScrapeStore? scrapeStore,
+  void Function()? onScrapeChanged,
 }) {
   final tokenManager = BaiduTokenManager(
     serverId: config.id,
@@ -752,6 +1192,14 @@ BaiduPanProvider createBaiduPanProvider({
     client: client,
     tokenManager: tokenManager,
     storage: storage,
+    tmdbConfig: tmdbConfig ??
+        const TmdbConfig(
+          apiKey: '',
+          apiBase: TmdbConfig.defaultApiBase,
+          imageBase: TmdbConfig.defaultImageBase,
+        ),
+    scrapeStore: scrapeStore,
+    onScrapeChanged: onScrapeChanged,
   );
 }
 

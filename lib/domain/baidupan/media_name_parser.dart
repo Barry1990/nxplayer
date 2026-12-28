@@ -174,7 +174,12 @@ ParsedMediaName parseMediaName(String filename) {
       (m) => '${m.group(1)} ',
     );
   }
-  title = title.replaceAll(_techTokenRe, ' ');
+  title = title.replaceAllMapped(_techTokenRe, (m) {
+    final matched = m.group(0)!;
+    final first = matched[0];
+    // 保留开括号，避免 "(2160p ... 发布组)" 被拆成残缺的半括号导致整组无法清除
+    return (first == '(' || first == '[') ? first : ' ';
+  });
   title = title.replaceAll(_cnTechTokenRe, ' ');
   title = _stripAsciiBrackets(title);
   // 去除末尾残留的发布组后缀 "-GROUP"

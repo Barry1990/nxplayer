@@ -153,6 +153,34 @@ PlayerPage → PlayerEngine (MpvPlayerEngine) → media_kit → libmpv / FFmpeg
 
 ---
 
+## 百度网盘与 TMDB 刮削
+
+### 百度网盘媒体源
+
+- 通过 OAuth 目录授权（`show_dir=1`）只扫描用户选定的目录，令牌存入安全存储，过期自动刷新。
+- 目录扫描结果与播放进度缓存在本地（`nxplayer_baidu_cache_<serverId>` / `nxplayer_baidu_progress_<serverId>`），首页/媒体库/搜索/详情/播放器复用统一 `MediaServerProvider` 抽象。
+- 文件名解析（`lib/domain/baidupan/media_name_parser.dart`）提取标题、年份、季集与技术标签，电影与剧集自动分组。
+- 播放时按批获取 `dlink` 直链，携带 `User-Agent: pan.baidu.com` 与 Range 请求，支持 SVIP 加速。
+
+### TMDB 刮削
+
+- 支持电影 + 剧集：搜索匹配（归一化标题相似度 + 年份加权，阈值 0.68）→ 详情 → 演职员 → 季/集信息，自动落到海报、背景图、Logo、简介、标签、评分、类型、演职员与分集标题/剧照。
+- 认证支持 v3 API Key（查询参数）或 v4 Read Access Token（`Authorization: Bearer`）；可在 **设置 → 刮削与元数据** 中填写，也可通过 `--dart-define=TMDB_API_KEY=...` 注入。
+- 默认接口域名为 `https://api.tmdb.org/3`（国内移动网络可直连），图片域名 `https://image.tmdb.org/t/p`；两者均可在设置页改为自定义反代（`TMDB_API_BASE` / `TMDB_IMAGE_BASE` 或运行时覆盖）。
+- 刮削结果按媒体源缓存在本地（`nxplayer_scrape_cache_<serverId>`），匹配结果有效期 30 天，未识别条目 7 天后自动重试；首页加载后自动后台刮削，完成后自动刷新首页/详情/选集/相似推荐。
+- 设置页提供：配置 Key、重新刮削全部、自定义域名、清除刮削缓存。
+
+```bash
+# 从 .secrets.local.json 注入百度与 TMDB 凭证（文件不入库）
+flutter build apk --debug \
+  --dart-define=BAIDU_APP_KEY=... \
+  --dart-define=BAIDU_SECRET_KEY=... \
+  --dart-define=BAIDU_REDIRECT_URI=http://127.0.0.1:18080/baidu/callback \
+  --dart-define=TMDB_API_KEY=...
+```
+
+---
+
 ## 快速开始
 
 ### 环境要求

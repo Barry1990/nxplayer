@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../domain/baidupan/media_name_parser.dart';
 import '../../domain/models/media_item.dart';
+import '../../domain/scraping/scrape_entry.dart';
 
 const int _ticksPerMs = 10000; // 1ms = 10000 * 100ns ticks
 
@@ -550,24 +551,44 @@ String baiduSeasonName(int season) => season <= 0 ? '特别篇' : '第 $season �
 
 MediaItem buildBaiduMovieItem(
   BaiduMovieEntry entry,
-  Map<int, BaiduProgressEntry> progress,
-) {
+  Map<int, BaiduProgressEntry> progress, {
+  ScrapeEntry? meta,
+  String imageBase = tmdbDefaultImageBase,
+}) {
   final record = entry.record;
   final parsed = entry.parsed;
   final prog = progress[record.fsId];
-  final durationMs = record.durationMs ?? prog?.durationMs;
+  final m = (meta != null && meta.isMatched) ? meta : null;
+  final durationMs = record.durationMs ??
+      prog?.durationMs ??
+      (m?.runtimeMinutes != null && m!.runtimeMinutes! > 0
+          ? m.runtimeMinutes! * 60000
+          : null);
   final runTimeTicks =
       durationMs != null && durationMs > 0 ? durationMs * _ticksPerMs : null;
+  final tmdbPoster = m?.posterUrl(imageBase);
+  final tmdbBackdrop = m?.backdropUrl(imageBase) ??
+      m?.posterUrl(imageBase, size: 'w780');
   return MediaItem(
     id: baiduPlayableId(record.fsId),
-    name: _movieTitle(parsed, record),
+    name: (m != null && m.title.trim().isNotEmpty)
+        ? m.title.trim()
+        : _movieTitle(parsed, record),
     type: MediaType.movie,
-    productionYear: parsed.year,
+    overview: m?.overview,
+    tagline: m?.tagline,
+    productionYear: m?.year ?? parsed.year,
+    communityRating: m?.rating,
     runTimeTicks: runTimeTicks,
     playbackPositionTicks: _positionTicks(prog, runTimeTicks),
     played: prog?.played ?? false,
-    posterUrl: record.thumbUrl,
-    backdropUrl: record.thumbUrl,
+    posterUrl: tmdbPoster ?? record.thumbUrl,
+    backdropUrl: tmdbBackdrop ?? tmdbPoster ?? record.thumbUrl,
+    logoUrl: m?.logoUrl(imageBase),
+    genres: m?.genres ?? const [],
+    studios: m?.studios ?? const [],
+    people: m?.people.map((p) => p.toPersonInfo(imageBase)).toList() ??
+        const [],
     techInfo: _techWithSize(parsed.techInfo, record.size),
   );
 }
@@ -575,27 +596,49 @@ MediaItem buildBaiduMovieItem(
 MediaItem buildBaiduEpisodeItem(
   BaiduEpisodeEntry entry,
   BaiduSeriesEntry series,
-  Map<int, BaiduProgressEntry> progress,
-) {
+  Map<int, BaiduProgressEntry> progress, {
+  ScrapeEntry? meta,
+  String imageBase = tmdbDefaultImageBase,
+}) {
   final record = entry.record;
   final parsed = entry.parsed;
   final prog = progress[record.fsId];
-  final durationMs = record.durationMs ?? prog?.durationMs;
+  final m = (meta != null && meta.isMatched) ? meta : null;
+  final epMeta = m?.episode(entry.season, entry.episode);
+  final durationMs = record.durationMs ??
+      prog?.durationMs ??
+      (epMeta?.runtimeMinutes != null && epMeta!.runtimeMinutes! > 0
+          ? epMeta.runtimeMinutes! * 60000
+          : (m?.runtimeMinutes != null && m!.runtimeMinutes! > 0
+              ? m.runtimeMinutes! * 60000
+              : null));
   final runTimeTicks =
       durationMs != null && durationMs > 0 ? durationMs * _ticksPerMs : null;
-  final poster = record.thumbUrl ?? series.posterUrl;
+  final seriesTitle =
+      (m != null && m.title.trim().isNotEmpty) ? m.title.trim() : series.title;
+  final stillUrl = tmdbImageUrl(epMeta?.stillPath, imageBase, 'w780');
+  final seriesPoster = m?.posterUrl(imageBase);
+  final seriesBackdrop = m?.backdropUrl(imageBase) ?? seriesPoster;
+  final poster = stillUrl ??
+      seriesPoster ??
+      record.thumbUrl ??
+      series.posterUrl;
+  final backdrop = stillUrl ?? seriesBackdrop ?? record.thumbUrl ?? series.posterUrl;
   return MediaItem(
     id: baiduPlayableId(record.fsId),
-    name: _episodeDisplayName(parsed, series, entry.episode),
+    name: (epMeta?.name != null && epMeta!.name!.trim().isNotEmpty)
+        ? epMeta.name!.trim()
+        : _episodeDisplayName(parsed, series, entry.episode),
     type: MediaType.episode,
+    overview: epMeta?.overview,
     productionYear: parsed.year,
     runTimeTicks: runTimeTicks,
     playbackPositionTicks: _positionTicks(prog, runTimeTicks),
     played: prog?.played ?? false,
     posterUrl: poster,
-    backdropUrl: poster,
+    backdropUrl: backdrop,
     seriesId: baiduSeriesId(series.key),
-    seriesName: series.title,
+    seriesName: seriesTitle,
     seasonId: baiduSeasonId(series.key, entry.season),
     parentIndexNumber: entry.season,
     indexNumber: entry.episode,
@@ -603,30 +646,66 @@ MediaItem buildBaiduEpisodeItem(
   );
 }
 
-MediaItem buildBaiduSeriesItem(BaiduSeriesEntry series) {
+MediaItem buildBaiduSeriesItem(
+  BaiduSeriesEntry series, {
+  ScrapeEntry? meta,
+  String imageBase = tmdbDefaultImageBase,
+}) {
   final firstTech =
       series.episodes.isNotEmpty ? series.episodes.first.parsed.techInfo : null;
+  final m = (meta != null && meta.isMatched) ? meta : null;
+  final tmdbPoster = m?.posterUrl(imageBase);
+  final tmdbBackdrop = m?.backdropUrl(imageBase) ??
+      m?.posterUrl(imageBase, size: 'w780');
   return MediaItem(
     id: baiduSeriesId(series.key),
-    name: series.title,
+    name: (m != null && m.title.trim().isNotEmpty)
+        ? m.title.trim()
+        : series.title,
     type: MediaType.series,
-    productionYear: series.year,
-    posterUrl: series.posterUrl,
-    backdropUrl: series.posterUrl,
+    overview: m?.overview,
+    tagline: m?.tagline,
+    productionYear: m?.year ?? series.year,
+    communityRating: m?.rating,
+    posterUrl: tmdbPoster ?? series.posterUrl,
+    backdropUrl: tmdbBackdrop ?? tmdbPoster ?? series.posterUrl,
+    logoUrl: m?.logoUrl(imageBase),
+    genres: m?.genres ?? const [],
+    studios: m?.studios ?? const [],
+    people: m?.people.map((p) => p.toPersonInfo(imageBase)).toList() ??
+        const [],
     techInfo: firstTech != null ? _techWithSize(firstTech, null) : null,
   );
 }
 
-MediaItem buildBaiduSeasonItem(BaiduSeriesEntry series, int season) {
+MediaItem buildBaiduSeasonItem(
+  BaiduSeriesEntry series,
+  int season, {
+  ScrapeEntry? meta,
+  String imageBase = tmdbDefaultImageBase,
+}) {
+  final m = (meta != null && meta.isMatched) ? meta : null;
+  final sMeta = m?.season(season);
+  final tmdbPoster = tmdbImageUrl(sMeta?.posterPath, imageBase, 'w500') ??
+      m?.posterUrl(imageBase);
+  final tmdbBackdrop = m?.backdropUrl(imageBase) ??
+      tmdbImageUrl(sMeta?.posterPath, imageBase, 'w780');
+  final seasonTitle = (sMeta?.name != null && sMeta!.name!.trim().isNotEmpty)
+      ? sMeta.name!.trim()
+      : baiduSeasonName(season);
   return MediaItem(
     id: baiduSeasonId(series.key, season),
-    name: baiduSeasonName(season),
+    name: seasonTitle,
     type: MediaType.season,
-    productionYear: series.year,
-    posterUrl: series.posterUrl,
-    backdropUrl: series.posterUrl,
+    overview: sMeta?.overview,
+    productionYear: m?.year ?? series.year,
+    communityRating: m?.rating,
+    posterUrl: tmdbPoster ?? series.posterUrl,
+    backdropUrl: tmdbBackdrop ?? tmdbPoster ?? series.posterUrl,
     seriesId: baiduSeriesId(series.key),
-    seriesName: series.title,
+    seriesName: (m != null && m.title.trim().isNotEmpty)
+        ? m.title.trim()
+        : series.title,
     indexNumber: season,
   );
 }
