@@ -229,7 +229,7 @@ flutter test
 flutter test
 ```
 
-覆盖范围：
+当前共 27 项测试，全部通过。覆盖范围：
 
 - `test/models_test.dart`：`ServerConfig` / `PlayerSettings` JSON 往返、范围钳制、`MediaItem.shouldResume`
 - `test/emby_provider_test.dart`：URL 规范化、认证头、直链与外挂字幕 URL 构造、JSON 解析、`PlaybackInfo` 降级链路
