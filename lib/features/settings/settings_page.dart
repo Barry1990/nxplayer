@@ -189,52 +189,21 @@ class SettingsPage extends ConsumerWidget {
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          width: 46,
-                          height: 46,
-                          decoration: BoxDecoration(
-                            gradient: AppTheme.brandGradient,
-                            borderRadius: BorderRadius.circular(13),
-                            boxShadow: [
-                              BoxShadow(
-                                color: AppTheme.primary.withValues(alpha: 0.3),
-                                blurRadius: 14,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.play_arrow_rounded,
-                            color: Color(0xFF1C0C02),
-                            size: 28,
-                          ),
+                        Image.asset(
+                          'assets/branding/logo_lockup_transparent.png',
+                          height: 40,
+                          fit: BoxFit.contain,
                         ),
-                        const SizedBox(width: 13),
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'nxplayer',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.2,
-                                  color: AppTheme.textPrimary,
-                                ),
-                              ),
-                              SizedBox(height: 3),
-                              Text(
-                                '版本 0.1.0 · Flutter + media_kit (libmpv) 跨平台硬解播放器',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  height: 1.4,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                            ],
+                        const SizedBox(height: 6),
+                        const Text(
+                          '版本 0.1.0 · Flutter + media_kit (libmpv) 跨平台硬解播放器',
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.4,
+                            color: AppTheme.textSecondary,
                           ),
                         ),
                       ],

@@ -143,39 +143,37 @@ class AdaptiveScaffold extends ConsumerWidget {
                                 ? MainAxisAlignment.start
                                 : MainAxisAlignment.center,
                             children: [
-                              Container(
-                                width: 38,
-                                height: 38,
-                                decoration: BoxDecoration(
-                                  gradient: AppTheme.brandGradient,
-                                  borderRadius: BorderRadius.circular(11),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: AppTheme.primary
-                                          .withValues(alpha: 0.35),
-                                      blurRadius: 14,
-                                      offset: const Offset(0, 4),
+                              if (showExpanded)
+                                Image.asset(
+                                  'assets/branding/logo_lockup_transparent.png',
+                                  height: 40,
+                                  fit: BoxFit.contain,
+                                )
+                              else
+                                Container(
+                                  width: 38,
+                                  height: 38,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(11),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: AppTheme.primary
+                                            .withValues(alpha: 0.35),
+                                        blurRadius: 14,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(11),
+                                    child: Image.asset(
+                                      'assets/branding/logo_mark.png',
+                                      width: 38,
+                                      height: 38,
+                                      fit: BoxFit.cover,
                                     ),
-                                  ],
-                                ),
-                                child: const Icon(
-                                  Icons.play_arrow_rounded,
-                                  color: Color(0xFF1A0900),
-                                  size: 26,
-                                ),
-                              ),
-                              if (showExpanded) ...[
-                                const SizedBox(width: 12),
-                                const Text(
-                                  'nxplayer',
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.3,
-                                    color: Colors.white,
                                   ),
                                 ),
-                              ],
                             ],
                           ),
                         ),

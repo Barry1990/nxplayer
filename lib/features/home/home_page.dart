@@ -1154,35 +1154,12 @@ class _EmptyServerState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding: const EdgeInsets.all(22),
-                decoration: BoxDecoration(
-                  gradient: AppTheme.brandGradient,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.primary.withValues(alpha: 0.35),
-                      blurRadius: 36,
-                      spreadRadius: 2,
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.play_arrow_rounded,
-                  size: 48,
-                  color: Color(0xFF1C0C02),
-                ),
+              Image.asset(
+                'assets/branding/logo_lockup_transparent.png',
+                width: 280,
+                fit: BoxFit.contain,
               ),
-              const SizedBox(height: 24),
-              const Text(
-                '欢迎使用 nxplayer',
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
-                ),
-              ),
-              const SizedBox(height: 8),
+              const SizedBox(height: 18),
               const Text(
                 '连接你的 Emby 服务器，开启客户端硬解影院体验',
                 textAlign: TextAlign.center,
