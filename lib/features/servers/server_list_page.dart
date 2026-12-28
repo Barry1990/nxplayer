@@ -7,14 +7,39 @@ import '../../core/theme/app_theme.dart';
 import '../../data/emby/emby_provider.dart';
 import '../../domain/models/server_config.dart';
 import '../app_providers.dart';
+import '../baidu/baidu_auth_sheet.dart';
+import '../baidu/baidu_scan_sheet.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/skeleton.dart';
 
 class ServerListPage extends ConsumerWidget {
   const ServerListPage({super.key});
 
+  void _invalidateCatalog(WidgetRef ref) {
+    ref.invalidate(mediaServerProvider);
+    ref.invalidate(homeFeedProvider);
+    ref.invalidate(itemDetailProvider);
+    ref.invalidate(seasonsProvider);
+    ref.invalidate(episodesProvider);
+    ref.invalidate(similarItemsProvider);
+  }
+
   Future<void> _openAddSheet(BuildContext context, WidgetRef ref,
       {ServerConfig? existing}) async {
+    if (existing == null) {
+      final type = await showModalBottomSheet<ServerType>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        barrierColor: Colors.black.withValues(alpha: 0.62),
+        builder: (context) => const _AddSourceSheet(),
+      );
+      if (type == null || !context.mounted) return;
+      if (type == ServerType.baiduPan) {
+        await _openBaiduAuthSheet(context, ref);
+        return;
+      }
+    }
+
     final result = await showModalBottomSheet<ServerConfig>(
       context: context,
       isScrollControlled: true,
@@ -29,6 +54,7 @@ class ServerListPage extends ConsumerWidget {
 
     await ref.read(serverListProvider.notifier).upsertServer(result);
     await ref.read(activeServerIdProvider.notifier).selectServer(result.id);
+    ref.invalidate(mediaServerProvider);
     ref.invalidate(homeFeedProvider);
 
     if (context.mounted) {
@@ -36,6 +62,64 @@ class ServerListPage extends ConsumerWidget {
         SnackBar(content: Text('已连接至 ${result.name}')),
       );
       context.go('/');
+    }
+  }
+
+  Future<void> _openBaiduAuthSheet(
+    BuildContext context,
+    WidgetRef ref, {
+    ServerConfig? existing,
+  }) async {
+    final result = await showModalBottomSheet<BaiduAuthResult>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.62),
+      builder: (context) => BaiduAuthSheet(existing: existing),
+    );
+    if (result == null || !context.mounted) return;
+
+    await ref.read(serverListProvider.notifier).upsertServer(result.config);
+    if (existing == null) {
+      await ref
+          .read(activeServerIdProvider.notifier)
+          .selectServer(result.config.id);
+    }
+    _invalidateCatalog(ref);
+
+    if (!context.mounted) return;
+    final message = result.warning ??
+        (result.scanned
+            ? '已连接 ${result.config.name}，共发现 ${result.totalVideos} 个视频'
+            : '已连接 ${result.config.name}');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+    if (existing == null && result.scanned) {
+      context.go('/');
+    }
+  }
+
+  Future<void> _openRescan(
+    BuildContext context,
+    WidgetRef ref,
+    ServerConfig server,
+  ) async {
+    final outcome = await showModalBottomSheet<Object>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.62),
+      builder: (context) => BaiduRescanSheet(server: server),
+    );
+    if (!context.mounted) return;
+    if (outcome == true) {
+      _invalidateCatalog(ref);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('网盘目录已更新')),
+      );
+    } else if (outcome == 'reauth') {
+      await _openBaiduAuthSheet(context, ref, existing: server);
     }
   }
 
@@ -67,6 +151,7 @@ class ServerListPage extends ConsumerWidget {
     );
     if (confirmed == true) {
       await ref.read(serverListProvider.notifier).removeServer(server.id);
+      ref.invalidate(mediaServerProvider);
       ref.invalidate(homeFeedProvider);
     }
   }
@@ -82,7 +167,7 @@ class ServerListPage extends ConsumerWidget {
         actions: [
           GlassIconButton(
             icon: Icons.add_rounded,
-            tooltip: '添加 Emby 服务器',
+            tooltip: '添加媒体源',
             size: 38,
             primary: true,
             onPressed: () => _openAddSheet(context, ref),
@@ -93,9 +178,9 @@ class ServerListPage extends ConsumerWidget {
       body: servers.isEmpty
           ? EmptyStateView(
               icon: Icons.dns_outlined,
-              title: '还没有添加媒体服务器',
-              message: '接入你的 Emby 服务器后即可开始浏览\n后续版本将支持 Jellyfin / Plex / WebDAV / SMB',
-              actionLabel: '添加 Emby 服务器',
+              title: '还没有添加媒体源',
+              message: '连接 Emby 媒体服务器或授权百度网盘\n即可开始浏览与播放你的影视资源',
+              actionLabel: '添加媒体源',
               onAction: () => _openAddSheet(context, ref),
             )
           : ListView.separated(
@@ -112,13 +197,21 @@ class ServerListPage extends ConsumerWidget {
                     await ref
                         .read(activeServerIdProvider.notifier)
                         .selectServer(server.id);
-                    ref.invalidate(homeFeedProvider);
+                    _invalidateCatalog(ref);
                     if (context.mounted) {
                       context.go('/');
                     }
                   },
-                  onEdit: () =>
-                      _openAddSheet(context, ref, existing: server),
+                  onEdit: server.type == ServerType.baiduPan
+                      ? null
+                      : () => _openAddSheet(context, ref, existing: server),
+                  onRescan: server.type == ServerType.baiduPan
+                      ? () => _openRescan(context, ref, server)
+                      : null,
+                  onReauth: server.type == ServerType.baiduPan
+                      ? () =>
+                          _openBaiduAuthSheet(context, ref, existing: server)
+                      : null,
                   onDelete: () => _confirmDelete(context, ref, server),
                 );
               },
@@ -131,19 +224,32 @@ class _ServerCard extends StatelessWidget {
   final ServerConfig server;
   final bool isActive;
   final VoidCallback onTap;
-  final VoidCallback onEdit;
+  final VoidCallback? onEdit;
+  final VoidCallback? onRescan;
+  final VoidCallback? onReauth;
   final VoidCallback onDelete;
 
   const _ServerCard({
     required this.server,
     required this.isActive,
     required this.onTap,
-    required this.onEdit,
+    this.onEdit,
+    this.onRescan,
+    this.onReauth,
     required this.onDelete,
   });
 
+  String _baiduPathSummary() {
+    final paths = server.authorizedPaths;
+    if (paths.isEmpty) return '已授权全部目录';
+    final shown = paths.take(2).join('、');
+    final extra = paths.length > 2 ? ' 等 ${paths.length} 个目录' : '';
+    return '已授权：$shown$extra';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isBaidu = server.type == ServerType.baiduPan;
     final radius = BorderRadius.circular(18);
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -192,7 +298,9 @@ class _ServerCard extends StatelessWidget {
                       borderRadius: BorderRadius.circular(13),
                     ),
                     child: Icon(
-                      Icons.movie_filter_rounded,
+                      isBaidu
+                          ? Icons.cloud_rounded
+                          : Icons.movie_filter_rounded,
                       size: 23,
                       color: isActive
                           ? const Color(0xFF1C0C02)
@@ -247,7 +355,7 @@ class _ServerCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          server.url,
+                          isBaidu ? _baiduPathSummary() : server.url,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -275,6 +383,30 @@ class _ServerCard extends StatelessWidget {
                                 ),
                               ),
                             ),
+                            if (isBaidu && server.isSvip) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.accentGold.withValues(
+                                    alpha: 0.16,
+                                  ),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: const Text(
+                                  'SVIP',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.accentGold,
+                                    height: 1.2,
+                                  ),
+                                ),
+                              ),
+                            ],
                             if (isActive) ...[
                               const SizedBox(width: 8),
                               Container(
@@ -332,25 +464,54 @@ class _ServerCard extends StatelessWidget {
                       color: AppTheme.textTertiary,
                     ),
                     onSelected: (value) {
-                      if (value == 'edit') {
-                        onEdit();
+                      if (value == 'rescan') {
+                        onRescan?.call();
+                      } else if (value == 'reauth') {
+                        onReauth?.call();
+                      } else if (value == 'edit') {
+                        onEdit?.call();
                       } else if (value == 'delete') {
                         onDelete();
                       }
                     },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(
-                        value: 'edit',
-                        height: 42,
-                        child: Row(
-                          children: [
-                            Icon(Icons.edit_outlined, size: 18),
-                            SizedBox(width: 10),
-                            Text('重新登录 / 编辑'),
-                          ],
+                    itemBuilder: (context) => [
+                      if (onRescan != null)
+                        const PopupMenuItem(
+                          value: 'rescan',
+                          height: 42,
+                          child: Row(
+                            children: [
+                              Icon(Icons.refresh_rounded, size: 18),
+                              SizedBox(width: 10),
+                              Text('重新扫描'),
+                            ],
+                          ),
                         ),
-                      ),
-                      PopupMenuItem(
+                      if (onReauth != null)
+                        const PopupMenuItem(
+                          value: 'reauth',
+                          height: 42,
+                          child: Row(
+                            children: [
+                              Icon(Icons.lock_reset_rounded, size: 18),
+                              SizedBox(width: 10),
+                              Text('重新授权'),
+                            ],
+                          ),
+                        ),
+                      if (onEdit != null)
+                        const PopupMenuItem(
+                          value: 'edit',
+                          height: 42,
+                          child: Row(
+                            children: [
+                              Icon(Icons.edit_outlined, size: 18),
+                              SizedBox(width: 10),
+                              Text('重新登录 / 编辑'),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuItem(
                         value: 'delete',
                         height: 42,
                         child: Row(
@@ -700,6 +861,169 @@ class _AddEmbyServerSheetState extends State<_AddEmbyServerSheet> {
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AddSourceSheet extends StatelessWidget {
+  const _AddSourceSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppTheme.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        border: Border(
+          top: BorderSide(color: AppTheme.borderStrong, width: 0.8),
+        ),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      '添加媒体源',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 21,
+                      color: AppTheme.textSecondary,
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              const Text(
+                '选择要接入的媒体来源',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.textSecondary,
+                  height: 1.4,
+                ),
+              ),
+              const SizedBox(height: 18),
+              _SourceOption(
+                icon: Icons.dns_rounded,
+                title: 'Emby 服务器',
+                subtitle: '连接局域网或公网的 Emby 服务',
+                onTap: () => Navigator.of(context).pop(ServerType.emby),
+              ),
+              const SizedBox(height: 12),
+              _SourceOption(
+                icon: Icons.cloud_outlined,
+                title: '百度网盘',
+                subtitle: '通过 OAuth 授权网盘目录，直接播放其中的视频',
+                onTap: () => Navigator.of(context).pop(ServerType.baiduPan),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SourceOption extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _SourceOption({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(16);
+    return Material(
+      color: AppTheme.surfaceHigh,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: BorderSide(color: AppTheme.border, width: 0.8),
+      ),
+      child: InkWell(
+        borderRadius: radius,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: AppTheme.primary.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, size: 21, color: AppTheme.primarySoft),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppTheme.textSecondary,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: AppTheme.textTertiary,
+              ),
+            ],
           ),
         ),
       ),

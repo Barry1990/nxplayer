@@ -287,7 +287,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       await _engine.open(
         url: source.directPlayUrl,
         startPosition: startPosition,
-        headers: provider.playbackHeaders,
+        headers: {
+          ...provider.playbackHeaders,
+          ...source.httpHeaders,
+        },
         autoPlay: true,
       );
 

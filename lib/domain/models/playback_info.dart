@@ -55,6 +55,9 @@ class MediaSourceInfo {
   final List<MediaTrack> audioTracks;
   final List<MediaTrack> subtitleTracks;
 
+  /// 片源级播放请求头（例如百度网盘直链需要 User-Agent: pan.baidu.com）
+  final Map<String, String> httpHeaders;
+
   const MediaSourceInfo({
     required this.id,
     required this.name,
@@ -65,6 +68,7 @@ class MediaSourceInfo {
     this.runTimeTicks,
     this.audioTracks = const [],
     this.subtitleTracks = const [],
+    this.httpHeaders = const {},
   });
 
   /// 片源总时长（来自媒体服务器元数据，用于 HLS/m3u8 分片时长兜底）

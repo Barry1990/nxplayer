@@ -44,5 +44,9 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
-# Widget Preview related
-.widget_preview/
+# Local secrets (Baidu Pan AppKey/SecretKey, TMDB API Key)
+.secrets.local.json
+.baidu_token.local.json
+dart_defines.json
+.env
+.env.*

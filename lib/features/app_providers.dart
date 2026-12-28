@@ -1,6 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/storage/local_storage.dart';
+import '../data/baidupan/baidu_config.dart';
+import '../data/baidupan/baidu_oauth.dart';
+import '../data/baidupan/baidu_pan_provider.dart';
+import '../data/baidupan/baidu_token_store.dart';
 import '../data/emby/emby_provider.dart';
 import '../domain/models/media_item.dart';
 import '../domain/models/player_settings.dart';
@@ -34,9 +38,24 @@ class ServerListNotifier extends Notifier<List<ServerConfig>> {
   }
 
   Future<void> removeServer(String serverId) async {
+    final removed = state.where((s) => s.id == serverId).toList();
     final updated = state.where((s) => s.id != serverId).toList();
     state = updated;
     await ref.read(localStorageProvider).saveServers(updated);
+
+    // 清理百度网盘令牌与本地缓存/进度
+    final storage = ref.read(localStorageProvider);
+    for (final server in removed) {
+      if (server.type == ServerType.baiduPan) {
+        try {
+          await ref.read(baiduTokenStoreProvider).delete(server.id);
+        } catch (_) {
+          // 安全存储异常不阻塞删除
+        }
+        await storage.clearBaiduCache(server.id);
+        await storage.clearBaiduProgress(server.id);
+      }
+    }
 
     final activeId = ref.read(activeServerIdProvider);
     if (activeId == serverId) {
@@ -85,6 +104,18 @@ final activeServerProvider = Provider<ServerConfig?>((ref) {
   );
 });
 
+final baiduConfigProvider = Provider<BaiduConfig>((ref) {
+  return BaiduConfig.fromEnv;
+});
+
+final baiduTokenStoreProvider = Provider<BaiduTokenStore>((ref) {
+  return BaiduTokenStore();
+});
+
+final baiduOAuthProvider = Provider<BaiduOAuthService>((ref) {
+  return BaiduOAuthService(config: ref.watch(baiduConfigProvider));
+});
+
 final mediaServerProvider = Provider<MediaServerProvider?>((ref) {
   final server = ref.watch(activeServerProvider);
   if (server == null || !server.isAuthenticated) return null;
@@ -93,6 +124,13 @@ final mediaServerProvider = Provider<MediaServerProvider?>((ref) {
   switch (server.type) {
     case ServerType.emby:
       return EmbyProvider(config: server, deviceId: deviceId);
+    case ServerType.baiduPan:
+      return createBaiduPanProvider(
+        config: server,
+        storage: ref.watch(localStorageProvider),
+        tokenStore: ref.watch(baiduTokenStoreProvider),
+        oauth: ref.watch(baiduOAuthProvider),
+      );
     case ServerType.jellyfin:
     case ServerType.plex:
     case ServerType.webdav:

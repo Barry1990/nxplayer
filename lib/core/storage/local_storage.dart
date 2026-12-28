@@ -83,4 +83,33 @@ class LocalStorage {
   Future<void> saveRecentSearches(List<String> queries) async {
     await _prefs.setStringList(_recentSearchesKey, queries);
   }
+
+  // ---------- 百度网盘本地目录缓存与播放进度 ----------
+
+  static String _baiduCacheKey(String serverId) =>
+      'nxplayer_baidu_cache_$serverId';
+  static String _baiduProgressKey(String serverId) =>
+      'nxplayer_baidu_progress_$serverId';
+
+  String? loadBaiduCacheRaw(String serverId) =>
+      _prefs.getString(_baiduCacheKey(serverId));
+
+  Future<void> saveBaiduCacheRaw(String serverId, String json) async {
+    await _prefs.setString(_baiduCacheKey(serverId), json);
+  }
+
+  Future<void> clearBaiduCache(String serverId) async {
+    await _prefs.remove(_baiduCacheKey(serverId));
+  }
+
+  String? loadBaiduProgressRaw(String serverId) =>
+      _prefs.getString(_baiduProgressKey(serverId));
+
+  Future<void> saveBaiduProgressRaw(String serverId, String json) async {
+    await _prefs.setString(_baiduProgressKey(serverId), json);
+  }
+
+  Future<void> clearBaiduProgress(String serverId) async {
+    await _prefs.remove(_baiduProgressKey(serverId));
+  }
 }

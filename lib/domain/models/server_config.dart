@@ -3,7 +3,8 @@ enum ServerType {
   jellyfin,
   plex,
   webdav,
-  smb;
+  smb,
+  baiduPan;
 
   String get displayName {
     switch (this) {
@@ -17,6 +18,8 @@ enum ServerType {
         return 'WebDAV';
       case ServerType.smb:
         return 'SMB';
+      case ServerType.baiduPan:
+        return '百度网盘';
     }
   }
 
@@ -38,6 +41,15 @@ class ServerConfig {
   final String accessToken;
   final DateTime createdAt;
 
+  /// 百度网盘：用户本次授权的目录范围（目录授权返回的 authorized_paths）
+  final List<String> authorizedPaths;
+
+  /// 百度网盘：头像地址
+  final String? avatarUrl;
+
+  /// 百度网盘：会员类型（2 = SVIP）
+  final int? vipType;
+
   const ServerConfig({
     required this.id,
     required this.name,
@@ -47,9 +59,20 @@ class ServerConfig {
     required this.userId,
     required this.accessToken,
     required this.createdAt,
+    this.authorizedPaths = const [],
+    this.avatarUrl,
+    this.vipType,
   });
 
-  bool get isAuthenticated => userId.isNotEmpty && accessToken.isNotEmpty;
+  bool get isAuthenticated {
+    // 百度网盘使用 OAuth Token，实际 Token 存于安全存储，避免落入普通配置 JSON
+    if (type == ServerType.baiduPan) {
+      return userId.isNotEmpty;
+    }
+    return userId.isNotEmpty && accessToken.isNotEmpty;
+  }
+
+  bool get isSvip => vipType == 2;
 
   ServerConfig copyWith({
     String? id,
@@ -60,6 +83,9 @@ class ServerConfig {
     String? userId,
     String? accessToken,
     DateTime? createdAt,
+    List<String>? authorizedPaths,
+    String? avatarUrl,
+    int? vipType,
   }) {
     return ServerConfig(
       id: id ?? this.id,
@@ -70,6 +96,9 @@ class ServerConfig {
       userId: userId ?? this.userId,
       accessToken: accessToken ?? this.accessToken,
       createdAt: createdAt ?? this.createdAt,
+      authorizedPaths: authorizedPaths ?? this.authorizedPaths,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      vipType: vipType ?? this.vipType,
     );
   }
 
@@ -83,6 +112,9 @@ class ServerConfig {
       'userId': userId,
       'accessToken': accessToken,
       'createdAt': createdAt.toIso8601String(),
+      'authorizedPaths': authorizedPaths,
+      if (avatarUrl != null) 'avatarUrl': avatarUrl,
+      if (vipType != null) 'vipType': vipType,
     };
   }
 
@@ -97,6 +129,11 @@ class ServerConfig {
       accessToken: json['accessToken'] as String? ?? '',
       createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
+      authorizedPaths: (json['authorizedPaths'] as List<dynamic>? ?? const [])
+          .whereType<String>()
+          .toList(),
+      avatarUrl: json['avatarUrl'] as String?,
+      vipType: (json['vipType'] as num?)?.toInt(),
     );
   }
 
@@ -111,7 +148,10 @@ class ServerConfig {
             username == other.username &&
             userId == other.userId &&
             accessToken == other.accessToken &&
-            createdAt == other.createdAt;
+            createdAt == other.createdAt &&
+            _listEquals(authorizedPaths, other.authorizedPaths) &&
+            avatarUrl == other.avatarUrl &&
+            vipType == other.vipType;
   }
 
   @override
@@ -124,5 +164,17 @@ class ServerConfig {
         userId,
         accessToken,
         createdAt,
+        Object.hashAll(authorizedPaths),
+        avatarUrl,
+        vipType,
       );
+
+  static bool _listEquals(List<String> a, List<String> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
 }
