@@ -58,11 +58,21 @@ ParsedMediaName parseMediaName(String filename) {
   var working = base;
   int? season;
   int? episode;
+  // 集数标记之前的部分才是剧名；标记之后通常是分集标题/发布标签。
+  String? titlePrefix;
+  void captureTitlePrefix(String source, int markerStart) {
+    if (titlePrefix != null || markerStart <= 0) return;
+    final prefix = source.substring(0, markerStart);
+    final probe = _stripAsciiBrackets(prefix).replaceAll(_techTokenRe, ' ');
+    if (!RegExp(r'[A-Za-z\u4e00-\u9fff]').hasMatch(probe)) return;
+    titlePrefix = prefix;
+  }
 
   // 1) S01E02 / S1.E2 / S01E02E03（多集取第一集）
   final sxeRe = RegExp(r'[Ss](\d{1,2})[\s._-]*[Ee][Pp]?(\d{1,4})');
   final sxe = sxeRe.firstMatch(working);
   if (sxe != null) {
+    captureTitlePrefix(working, sxe.start);
     season = int.tryParse(sxe.group(1)!);
     episode = int.tryParse(sxe.group(2)!);
     working = working.replaceRange(sxe.start, sxe.end, ' ');
@@ -73,6 +83,7 @@ ParsedMediaName parseMediaName(String filename) {
   for (final m in cnRe.allMatches(working).toList()) {
     final value = _parseNumber(m.group(1)!);
     if (value == null) continue;
+    captureTitlePrefix(working, m.start);
     final unit = m.group(2)!;
     if (unit == '季' || unit == '部') {
       season ??= value;
@@ -86,6 +97,7 @@ ParsedMediaName parseMediaName(String filename) {
   final seasonRe = RegExp(r'[Ss]eason[\s._-]*(\d{1,2})');
   final seasonMatch = seasonRe.firstMatch(working);
   if (seasonMatch != null) {
+    captureTitlePrefix(working, seasonMatch.start);
     season ??= int.tryParse(seasonMatch.group(1)!);
     working = working.replaceAll(seasonRe, ' ');
   }
@@ -95,6 +107,7 @@ ParsedMediaName parseMediaName(String filename) {
     final sRe = RegExp(r'(?:^|[\s._\-\[\(])[Ss](\d{1,2})(?=$|[\s._\-\]\)]|\.)');
     final sMatch = sRe.firstMatch(working);
     if (sMatch != null) {
+      captureTitlePrefix(working, sMatch.start);
       season = int.tryParse(sMatch.group(1)!);
       working = working.replaceAll(sRe, ' ');
     }
@@ -107,6 +120,7 @@ ParsedMediaName parseMediaName(String filename) {
     );
     final epMatch = epRe.firstMatch(working);
     if (epMatch != null) {
+      captureTitlePrefix(working, epMatch.start);
       episode = int.tryParse(epMatch.group(1)!);
       working = working.replaceAll(epRe, ' ');
     }
@@ -119,6 +133,7 @@ ParsedMediaName parseMediaName(String filename) {
     );
     final m = animeDashRe.firstMatch(working);
     if (m != null) {
+      captureTitlePrefix(working, m.start);
       episode = int.tryParse(m.group(1)!);
       working = working.replaceRange(m.start, m.end, ' ');
     }
@@ -131,6 +146,7 @@ ParsedMediaName parseMediaName(String filename) {
       final value = int.tryParse(m.group(1)!);
       if (value == null) continue;
       if (const {264, 265, 480, 576, 720}.contains(value)) continue;
+      captureTitlePrefix(working, m.start);
       episode = value;
       working = working.replaceRange(m.start, m.end, ' ');
       break;
@@ -147,6 +163,7 @@ ParsedMediaName parseMediaName(String filename) {
       if (value != null &&
           value > 0 &&
           (rawDigits.length >= 2 || rawDigits.startsWith('0'))) {
+        captureTitlePrefix(working, m.start);
         episode = value;
         working = working.replaceRange(m.start, m.end, ' ');
       }
@@ -167,7 +184,7 @@ ParsedMediaName parseMediaName(String filename) {
     break;
   }
 
-  var title = working;
+  var title = titlePrefix ?? working;
   if (year != null) {
     title = title.replaceAllMapped(
       RegExp('(^|[^0-9])$year(?=[^0-9]|\$)'),

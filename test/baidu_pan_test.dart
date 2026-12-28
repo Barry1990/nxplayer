@@ -115,6 +115,23 @@ void main() {
       expect(parsed.episode, 5);
       expect(parsed.techInfo.resolution, '720P');
     });
+
+    test('集数标记后的分集标题不进入剧名', () {
+      final parsed = parseMediaName('Bluey - S03E46 - Slide.mkv');
+      expect(parsed.title, 'Bluey');
+      expect(parsed.season, 3);
+      expect(parsed.episode, 46);
+
+      final parsed2 = parseMediaName('Bluey - S03E07 - Mini Bluey.mkv');
+      expect(parsed2.title, 'Bluey');
+      expect(parsed2.season, 3);
+      expect(parsed2.episode, 7);
+
+      final parsed3 = parseMediaName('三体 第一季 第08集 红岸.mkv');
+      expect(parsed3.title, '三体');
+      expect(parsed3.season, 1);
+      expect(parsed3.episode, 8);
+    });
   });
 
   group('baidu_catalog', () {
@@ -288,6 +305,33 @@ void main() {
       final series = index.allSeries.first;
       expect(series.title, 'Show');
       expect(series.key, '/剧集#Show');
+    });
+
+    test('带分集标题的文件仍能归并出干净的剧名', () {
+      final index = BaiduCatalogIndex.build(
+        videos: const [
+          BaiduVideoRecord(
+            fsId: 11,
+            path: '/tvs/Bluey (2018)/Season 03/Bluey - S03E46 - Slide.mkv',
+            name: 'Bluey - S03E46 - Slide.mkv',
+            root: '/tvs',
+            size: 10,
+            mtime: 1,
+          ),
+          BaiduVideoRecord(
+            fsId: 12,
+            path: '/tvs/Bluey (2018)/Season 03/Bluey - S03E07 - Mini Bluey.mkv',
+            name: 'Bluey - S03E07 - Mini Bluey.mkv',
+            root: '/tvs',
+            size: 10,
+            mtime: 2,
+          ),
+        ],
+        configuredRoots: const ['/tvs'],
+      );
+      final series = index.allSeries.first;
+      expect(series.title, 'Bluey');
+      expect(series.key, '/tvs/Bluey (2018)');
     });
   });
 
