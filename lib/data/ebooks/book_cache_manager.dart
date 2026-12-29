@@ -219,32 +219,88 @@ class BookCacheManager {
     void Function(BookOpenProgress progress)? onProgress,
   }) async {
     final cancelToken = CancelToken();
-    final Response<ResponseBody> response;
-    try {
-      response = await _dio.get<ResponseBody>(
-        grant.url,
-        options: Options(
-          responseType: ResponseType.stream,
-          followRedirects: true,
-          maxRedirects: 8,
-          validateStatus: (status) => status != null && status < 600,
-          headers: {
-            'Accept': '*/*',
-            ...grant.headers,
-          },
-        ),
-        cancelToken: cancelToken,
+    var currentUrl = grant.url;
+    Response<ResponseBody>? response;
+
+    // 手动处理 301/302/303/307/308 重定向，确保每一跳都携带原始请求头（如 User-Agent: pan.baidu.com）。
+    for (var hop = 0; hop <= 8; hop++) {
+      final reqUri = Uri.tryParse(currentUrl);
+      // ignore: avoid_print
+      print(
+        '[BookCacheManager] hop=$hop GET '
+        '${reqUri?.host ?? ''}${reqUri?.path ?? ''} '
+        'headers=${grant.headers.keys.toList()} '
+        'ua=${grant.headers['User-Agent'] ?? grant.headers['user-agent'] ?? ''}',
       );
-    } on DioException catch (e) {
-      throw BookOpenException('网络异常，无法下载电子书（${e.message ?? e.type.name}）');
+      try {
+        response = await _dio.get<ResponseBody>(
+          currentUrl,
+          options: Options(
+            responseType: ResponseType.stream,
+            followRedirects: false,
+            validateStatus: (status) => status != null && status < 600,
+            headers: {
+              'Accept': '*/*',
+              ...grant.headers,
+            },
+          ),
+          cancelToken: cancelToken,
+        );
+      } on DioException catch (e) {
+        throw BookOpenException('网络异常，无法下载电子书（${e.message ?? e.type.name}）');
+      }
+
+      final status = response.statusCode ?? 0;
+      if (status == 301 ||
+          status == 302 ||
+          status == 303 ||
+          status == 307 ||
+          status == 308) {
+        final loc = response.headers.value(HttpHeaders.locationHeader);
+        // 丢弃重定向响应体，避免连接泄漏
+        try {
+          await response.data?.stream.drain<void>();
+        } catch (_) {}
+        if (loc == null || loc.trim().isEmpty) {
+          throw BookOpenException('下载失败：重定向缺少 Location（HTTP $status）');
+        }
+        final nextUri = reqUri != null ? reqUri.resolve(loc) : Uri.parse(loc);
+        // 如果 loc 是绝对 URL，优先保留原始字符串以免重新编码 sign 参数
+        currentUrl = loc.startsWith('http://') || loc.startsWith('https://')
+            ? loc
+            : nextUri.toString();
+        // ignore: avoid_print
+        print(
+          '[BookCacheManager] hop=$hop -> HTTP $status '
+          'Location ${nextUri.host}${nextUri.path} '
+          'params=${nextUri.queryParameters.keys.toList()}',
+        );
+        continue;
+      }
+      break;
+    }
+
+    if (response == null) {
+      throw const BookOpenException('下载失败：重定向次数过多');
     }
 
     final status = response.statusCode ?? 0;
     if (status == 401 || status == 403 || status == 400) {
-      throw const _DownloadAuthException('下载直链已失效');
+      final detail = await _readErrorSnippet(response);
+      final targetUri = response.realUri;
+      final hostInfo =
+          targetUri.host.isNotEmpty ? '${targetUri.host}${targetUri.path}' : '';
+      final msg =
+          'HTTP $status${hostInfo.isNotEmpty ? ' ($hostInfo)' : ''}${detail.isNotEmpty ? '：$detail' : ''}';
+      // ignore: avoid_print
+      print('[BookCacheManager] 下载被拒绝: $msg');
+      throw _DownloadAuthException('下载被拒绝 $msg');
     }
     if (status < 200 || status >= 300) {
-      throw BookOpenException('下载失败（HTTP $status）');
+      final detail = await _readErrorSnippet(response);
+      throw BookOpenException(
+        '下载失败（HTTP $status${detail.isNotEmpty ? '：$detail' : ''}）',
+      );
     }
     final body = response.data;
     if (body == null) {
@@ -338,6 +394,27 @@ class BookCacheManager {
       }
     } catch (_) {}
     return total;
+  }
+
+  Future<String> _readErrorSnippet(Response<ResponseBody> response) async {
+    final body = response.data;
+    if (body == null) return '';
+    try {
+      final bytes = <int>[];
+      await for (final chunk in body.stream) {
+        bytes.addAll(chunk);
+        if (bytes.length >= 1024) break;
+      }
+      if (bytes.isEmpty) return '';
+      final text = utf8
+          .decode(bytes.length > 1024 ? bytes.sublist(0, 1024) : bytes,
+              allowMalformed: true)
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      return text;
+    } catch (_) {
+      return '';
+    }
   }
 
   String _friendlyError(Object? error) {

@@ -259,20 +259,54 @@ class BaiduMusicSource implements MusicSource {
         if (start != null || end != null)
           'Range': 'bytes=${start ?? 0}-${end ?? ''}',
       };
-      Response<ResponseBody> response;
-      try {
-        response = await _dio.get<ResponseBody>(
-          grant.url,
-          options: Options(
-            responseType: ResponseType.stream,
-            followRedirects: true,
-            maxRedirects: 8,
-            validateStatus: (status) => status != null && status < 600,
-            headers: headers,
-          ),
-        );
-      } on DioException catch (e) {
-        lastError = '网络异常，无法连接音频源（${e.type.name}）';
+      Response<ResponseBody>? response;
+      var currentUrl = grant.url;
+      String? networkError;
+      // 手动处理 301/302/303/307/308 重定向，确保每一跳都携带 User-Agent: pan.baidu.com 和 Range，
+      // 且保留原始 Location URL 以免重编码破坏 sign 签名。
+      for (var hop = 0; hop <= 8; hop++) {
+        try {
+          response = await _dio.get<ResponseBody>(
+            currentUrl,
+            options: Options(
+              responseType: ResponseType.stream,
+              followRedirects: false,
+              validateStatus: (status) => status != null && status < 600,
+              headers: headers,
+            ),
+          );
+        } on DioException catch (e) {
+          networkError = '网络异常，无法连接音频源（${e.type.name}）';
+          response = null;
+          break;
+        }
+        final status = response.statusCode ?? 0;
+        if (status == 301 ||
+            status == 302 ||
+            status == 303 ||
+            status == 307 ||
+            status == 308) {
+          final loc = response.headers.value('location');
+          _discardBody(response.data);
+          if (loc == null || loc.trim().isEmpty) {
+            networkError = '音频源重定向缺少 Location（HTTP $status）';
+            response = null;
+            break;
+          }
+          if (loc.startsWith('http://') || loc.startsWith('https://')) {
+            currentUrl = loc;
+          } else {
+            final baseUri = Uri.tryParse(currentUrl);
+            currentUrl = baseUri != null ? baseUri.resolve(loc).toString() : loc;
+          }
+          continue;
+        }
+        break;
+      }
+      if (networkError != null || response == null) {
+        lastError = networkError ?? '音频源重定向次数过多';
+        // ignore: avoid_print
+        print('[BaiduMusicSource] openStream fail fsId=$fsId: $lastError');
         if (attempt == 0) continue;
         break;
       }
@@ -287,6 +321,8 @@ class BaiduMusicSource implements MusicSource {
         _discardBody(body);
         invalidateDlink(fsId);
         lastError = '音频直链已失效（HTTP $status）';
+        // ignore: avoid_print
+        print('[BaiduMusicSource] openStream rejected fsId=$fsId HTTP $status url=${Uri.tryParse(currentUrl)?.host}');
         if (attempt == 0) continue;
         break;
       }

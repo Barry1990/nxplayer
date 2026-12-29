@@ -357,7 +357,11 @@ class _SheetShell extends StatelessWidget {
                       borderRadius: BorderRadius.circular(99),
                     ),
                   ),
-                  child,
+                  Flexible(
+                    child: SingleChildScrollView(
+                      child: child,
+                    ),
+                  ),
                 ],
               ),
             ),

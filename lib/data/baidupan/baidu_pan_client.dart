@@ -414,12 +414,18 @@ class BaiduPanClient {
         .toList();
   }
 
-  /// 为 dlink 追加 access_token 查询参数。
+  /// 为 dlink 追加 access_token 查询参数（保留原始参数编码，避免破坏 sign 签名）。
   static String buildDownloadUrl(String dlink, String accessToken) {
-    final uri = Uri.tryParse(dlink);
-    if (uri == null) return dlink;
-    final params = Map<String, String>.from(uri.queryParameters);
-    params['access_token'] = accessToken;
-    return uri.replace(queryParameters: params).toString();
+    final trimmed = dlink.trim();
+    if (trimmed.isEmpty) return dlink;
+    final encodedToken = Uri.encodeQueryComponent(accessToken);
+    if (RegExp(r'([?&])access_token=').hasMatch(trimmed)) {
+      return trimmed.replaceFirstMapped(
+        RegExp(r'([?&])access_token=[^&]*'),
+        (m) => '${m.group(1)}access_token=$encodedToken',
+      );
+    }
+    final sep = trimmed.contains('?') ? '&' : '?';
+    return '$trimmed${sep}access_token=$encodedToken';
   }
 }

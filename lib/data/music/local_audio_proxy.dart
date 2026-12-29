@@ -79,6 +79,8 @@ class LocalAudioProxy {
         return;
       }
       final segments = req.uri.pathSegments;
+      // ignore: avoid_print
+      print('[LocalAudioProxy] ${req.method} ${req.uri.path} range=${req.headers.value(HttpHeaders.rangeHeader)}');
       if (segments.length != 3 || segments[0] != 'audio') {
         res.statusCode = HttpStatus.notFound;
         await res.close();
@@ -169,7 +171,9 @@ class LocalAudioProxy {
       } finally {
         _activeKeys.remove(activeKey);
       }
-    } catch (e) {
+    } catch (e, st) {
+      // ignore: avoid_print
+      print('[LocalAudioProxy] error: $e\n$st');
       try {
         res.statusCode = HttpStatus.badGateway;
         res.headers.contentType = ContentType.text;
