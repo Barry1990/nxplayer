@@ -6,6 +6,7 @@ import '../../data/baidupan/baidu_exceptions.dart';
 import '../../data/baidupan/baidu_pan_provider.dart';
 import '../../domain/models/server_config.dart';
 import '../app_providers.dart';
+import '../ebooks/ebook_providers.dart';
 
 enum _ScanPhase { scanning, done, error }
 
@@ -27,6 +28,9 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
   int _scanPage = 0;
   int _scanned = 0;
   int _totalVideos = 0;
+  bool _scanningBooks = false;
+  int _bookScanned = 0;
+  int _totalBooks = 0;
   String? _error;
 
   @override
@@ -42,6 +46,9 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
       _scanned = 0;
       _scanPage = 0;
       _scanRoot = '';
+      _scanningBooks = false;
+      _bookScanned = 0;
+      _totalBooks = 0;
     });
     final provider = createBaiduPanProvider(
       config: widget.server,
@@ -62,8 +69,29 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
       );
       if (!mounted) return;
       setState(() {
+        _scanningBooks = true;
+        _bookScanned = 0;
+      });
+      var totalBooks = 0;
+      try {
+        final outcome = await ref
+            .read(ebookLibraryProvider.notifier)
+            .scanServer(
+              widget.server,
+              onEbookProgress: (count) {
+                if (!mounted) return;
+                setState(() => _bookScanned = count);
+              },
+            );
+        totalBooks = outcome?.totalBooks ?? 0;
+      } catch (_) {
+        // 电子书扫描失败不影响网盘视频索引更新
+      }
+      if (!mounted) return;
+      setState(() {
         _phase = _ScanPhase.done;
         _totalVideos = result.totalVideos;
+        _totalBooks = totalBooks;
       });
     } catch (e) {
       if (!mounted) return;
@@ -139,7 +167,7 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
               ),
               const SizedBox(height: 2),
               const Text(
-                '重新读取授权目录下的视频文件列表，更新影片与剧集索引',
+                '重新读取授权目录下的视频与电子书文件列表，更新影片、剧集与书架索引',
                 style: TextStyle(
                   fontSize: 13,
                   color: AppTheme.textSecondary,
@@ -174,9 +202,9 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
                   child: CircularProgressIndicator(strokeWidth: 2.6),
                 ),
                 const SizedBox(height: 14),
-                const Text(
-                  '正在扫描网盘视频…',
-                  style: TextStyle(
+                Text(
+                  _scanningBooks ? '正在扫描网盘电子书…' : '正在扫描网盘视频…',
+                  style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
                     color: AppTheme.textPrimary,
@@ -184,9 +212,11 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  _scanRoot.isEmpty
-                      ? '正在连接网盘读取目录'
-                      : '目录 $_scanRoot · 第 $_scanPage 页\n已发现 $_scanned 个视频',
+                  _scanningBooks
+                      ? '正在查找 .mobi / .azw3 漫画与电子书\n已发现 $_bookScanned 本'
+                      : (_scanRoot.isEmpty
+                          ? '正在连接网盘读取目录'
+                          : '目录 $_scanRoot · 第 $_scanPage 页\n已发现 $_scanned 个视频'),
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 12.5,
@@ -233,7 +263,7 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '共发现 $_totalVideos 个视频，已更新本地索引',
+                  '共发现 $_totalVideos 个视频、$_totalBooks 本电子书，已更新本地索引',
                   style: const TextStyle(
                     fontSize: 12.5,
                     color: AppTheme.textSecondary,

@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 
 import 'core/storage/local_storage.dart';
 import 'core/theme/app_theme.dart';
+import 'data/ebooks/book_cache_manager.dart';
 import 'features/app_providers.dart';
 import 'features/router.dart';
 
@@ -13,6 +14,7 @@ Future<void> main() async {
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(AppTheme.overlayStyle);
   MediaKit.ensureInitialized();
+  await BookCacheManager.ensureInitialized();
   final storage = await LocalStorage.create();
 
   runApp(

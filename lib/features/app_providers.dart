@@ -8,6 +8,7 @@ import '../data/baidupan/baidu_config.dart';
 import '../data/baidupan/baidu_oauth.dart';
 import '../data/baidupan/baidu_pan_provider.dart';
 import '../data/baidupan/baidu_token_store.dart';
+import '../data/ebooks/book_cache_manager.dart';
 import '../data/emby/emby_provider.dart';
 import '../data/scraping/scrape_store.dart';
 import '../data/scraping/tmdb_config.dart';
@@ -50,6 +51,7 @@ class ServerListNotifier extends Notifier<List<ServerConfig>> {
 
     // 清理百度网盘令牌与本地缓存/进度
     final storage = ref.read(localStorageProvider);
+    final cacheManager = BookCacheManager();
     for (final server in removed) {
       if (server.type == ServerType.baiduPan) {
         try {
@@ -60,6 +62,14 @@ class ServerListNotifier extends Notifier<List<ServerConfig>> {
         await storage.clearBaiduCache(server.id);
         await storage.clearBaiduProgress(server.id);
         await storage.clearScrapeCache(server.id);
+      }
+      // 清理该服务器的电子书书架目录、阅读进度与本地解析缓存
+      await storage.clearEbookCatalog(server.id);
+      await storage.clearEbookProgress(server.id);
+      try {
+        await cacheManager.deleteServer(server.id);
+      } catch (_) {
+        // 缓存目录清理失败不阻塞删除
       }
     }
 

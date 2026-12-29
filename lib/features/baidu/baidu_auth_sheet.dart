@@ -14,17 +14,20 @@ import '../../data/baidupan/baidu_token_manager.dart';
 import '../../data/baidupan/baidu_token_store.dart';
 import '../../domain/models/server_config.dart';
 import '../app_providers.dart';
+import '../ebooks/ebook_providers.dart';
 
 class BaiduAuthResult {
   final ServerConfig config;
   final bool scanned;
   final int totalVideos;
+  final int totalBooks;
   final String? warning;
 
   const BaiduAuthResult({
     required this.config,
     required this.scanned,
     this.totalVideos = 0,
+    this.totalBooks = 0,
     this.warning,
   });
 }
@@ -47,6 +50,8 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
   String _scanRoot = '';
   int _scanPage = 0;
   int _scanned = 0;
+  bool _scanningBooks = false;
+  int _bookScanned = 0;
   String? _error;
   ServerConfig? _config;
   Completer<void>? _cancelCompleter;
@@ -181,6 +186,8 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
       _scanned = 0;
       _scanPage = 0;
       _scanRoot = '';
+      _scanningBooks = false;
+      _bookScanned = 0;
     });
     final provider = createBaiduPanProvider(
       config: config,
@@ -200,11 +207,32 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
         },
       );
       if (!mounted) return;
+      setState(() {
+        _scanningBooks = true;
+        _bookScanned = 0;
+      });
+      var totalBooks = 0;
+      try {
+        final outcome = await ref
+            .read(ebookLibraryProvider.notifier)
+            .scanServer(
+              config,
+              onEbookProgress: (count) {
+                if (!mounted) return;
+                setState(() => _bookScanned = count);
+              },
+            );
+        totalBooks = outcome?.totalBooks ?? 0;
+      } catch (_) {
+        // 电子书扫描失败不影响影视库授权完成
+      }
+      if (!mounted) return;
       Navigator.of(context).pop(
         BaiduAuthResult(
           config: config,
           scanned: true,
           totalVideos: result.totalVideos,
+          totalBooks: totalBooks,
         ),
       );
     } catch (e) {
@@ -313,7 +341,7 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
               ),
               const SizedBox(height: 2),
               const Text(
-                '授权指定目录后，将扫描其中的视频并按文件名整理为影片与剧集，通过 SVIP 直链流畅播放',
+                '授权指定目录后，将扫描其中的视频与电子书（.mobi / .azw3），通过 SVIP 直链流畅播放与阅读',
                 style: TextStyle(
                   fontSize: 13,
                   color: AppTheme.textSecondary,
@@ -370,10 +398,12 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
         return [
           _buildProgress(
             spinner: true,
-            title: '正在扫描网盘视频…',
-            subtitle: _scanRoot.isEmpty
-                ? '正在连接网盘读取目录，请保持应用在前台'
-                : '目录 $_scanRoot · 第 $_scanPage 页\n已发现 $_scanned 个视频（仅读取文件列表，不会下载视频）',
+            title: _scanningBooks ? '正在扫描网盘电子书…' : '正在扫描网盘视频…',
+            subtitle: _scanningBooks
+                ? '正在查找 .mobi / .azw3 漫画与电子书\n已发现 $_bookScanned 本'
+                : (_scanRoot.isEmpty
+                    ? '正在连接网盘读取目录，请保持应用在前台'
+                    : '目录 $_scanRoot · 第 $_scanPage 页\n已发现 $_scanned 个视频（仅读取文件列表，不会下载视频）'),
           ),
           const SizedBox(height: 18),
           const Text(

@@ -90,7 +90,7 @@ class ServerListPage extends ConsumerWidget {
     if (!context.mounted) return;
     final message = result.warning ??
         (result.scanned
-            ? '已连接 ${result.config.name}，共发现 ${result.totalVideos} 个视频'
+            ? '已连接 ${result.config.name}，共发现 ${result.totalVideos} 个视频、${result.totalBooks} 本电子书'
             : '已连接 ${result.config.name}');
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message)),

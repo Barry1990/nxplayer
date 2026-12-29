@@ -8,6 +8,8 @@ import 'package:go_router/go_router.dart';
 import '../core/theme/app_theme.dart';
 import 'app_providers.dart';
 import 'detail/item_detail_page.dart';
+import 'ebooks/bookshelf_page.dart';
+import 'ebooks/reader_page.dart';
 import 'home/home_page.dart';
 import 'library/library_page.dart';
 import 'player/player_page.dart';
@@ -29,6 +31,14 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/',
                 builder: (context, state) => const HomePage(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/books',
+                builder: (context, state) => const BookshelfPage(),
               ),
             ],
           ),
@@ -57,6 +67,13 @@ final routerProvider = Provider<GoRouter>((ref) {
             ],
           ),
         ],
+      ),
+      GoRoute(
+        path: '/reader/:id',
+        builder: (context, state) {
+          final id = state.pathParameters['id']!;
+          return ReaderPage(entryId: id);
+        },
       ),
       GoRoute(
         path: '/library/:id',
@@ -193,7 +210,7 @@ class AdaptiveScaffold extends ConsumerWidget {
                             padding: const EdgeInsets.all(12),
                             child: InkWell(
                               borderRadius: BorderRadius.circular(12),
-                              onTap: () => _onTap(2),
+                              onTap: () => _onTap(3),
                               child: Container(
                                 padding: EdgeInsets.symmetric(
                                   horizontal: showExpanded ? 12 : 0,
@@ -269,6 +286,11 @@ const _navDestinations = [
     icon: Icons.home_outlined,
     selectedIcon: Icons.home_rounded,
     label: '首页',
+  ),
+  (
+    icon: Icons.auto_stories_outlined,
+    selectedIcon: Icons.auto_stories_rounded,
+    label: '书架',
   ),
   (
     icon: Icons.search_rounded,

@@ -135,4 +135,44 @@ class LocalStorage {
   Future<void> saveTmdbSettingsRaw(String json) async {
     await _prefs.setString(_tmdbSettingsKey, json);
   }
+
+  // ---------- 云盘电子书目录与阅读进度 ----------
+
+  static String _ebookCatalogKey(String serverId) =>
+      'nxplayer_ebook_catalog_$serverId';
+  static String _ebookProgressKey(String serverId) =>
+      'nxplayer_ebook_progress_$serverId';
+  static const _readerSettingsKey = 'nxplayer_reader_settings';
+
+  String? loadEbookCatalogRaw(String serverId) =>
+      _prefs.getString(_ebookCatalogKey(serverId));
+
+  Future<void> saveEbookCatalogRaw(String serverId, String json) async {
+    await _prefs.setString(_ebookCatalogKey(serverId), json);
+  }
+
+  Future<void> clearEbookCatalog(String serverId) async {
+    await _prefs.remove(_ebookCatalogKey(serverId));
+  }
+
+  String? loadEbookProgressRaw(String serverId) =>
+      _prefs.getString(_ebookProgressKey(serverId));
+
+  Future<void> saveEbookProgressRaw(String serverId, String json) async {
+    await _prefs.setString(_ebookProgressKey(serverId), json);
+  }
+
+  Future<void> clearEbookProgress(String serverId) async {
+    await _prefs.remove(_ebookProgressKey(serverId));
+  }
+
+  dynamic decodeRaw(String raw) => jsonDecode(raw);
+
+  String encodeRaw(Object? value) => jsonEncode(value);
+
+  String? loadReaderSettingsRaw() => _prefs.getString(_readerSettingsKey);
+
+  Future<void> saveReaderSettingsRaw(String json) async {
+    await _prefs.setString(_readerSettingsKey, json);
+  }
 }
