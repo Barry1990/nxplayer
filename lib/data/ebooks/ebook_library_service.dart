@@ -1,5 +1,6 @@
 import '../../domain/ebooks/cloud_ebook_source.dart';
 import '../../domain/ebooks/ebook_models.dart';
+import '../../domain/models/cloud_library.dart';
 import '../../domain/models/server_config.dart';
 import '../../core/storage/local_storage.dart';
 
@@ -115,13 +116,24 @@ class EbookLibraryService {
     );
   }
 
+  /// 电子书扫描根目录：已配置媒体库时只扫描电子书/混合库，否则回退到全部授权目录。
+  List<String> resolveEbookRoots(ServerConfig server) {
+    final libraries = storage.loadCloudLibraries(server.id);
+    if (libraries.isNotEmpty) {
+      return normalizeCloudRoots(
+        mediaLibraryRoots(libraries, CloudMediaType.ebook),
+      );
+    }
+    return normalizeCloudRoots(server.authorizedPaths);
+  }
+
   /// 扫描网盘电子书并更新本地目录（保留未变化文件的解析元信息）
   Future<EbookScanOutcome> scan({
     required ServerConfig server,
     required CloudEbookSource source,
     void Function(CloudScanProgress progress)? onProgress,
   }) async {
-    final roots = normalizeCloudRoots(server.authorizedPaths);
+    final roots = resolveEbookRoots(server);
     final old = loadCatalog(server.id);
     final oldById = {for (final e in old.entries) e.id: e};
 

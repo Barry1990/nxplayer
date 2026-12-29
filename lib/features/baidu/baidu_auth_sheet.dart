@@ -12,6 +12,7 @@ import '../../data/baidupan/baidu_pan_client.dart';
 import '../../data/baidupan/baidu_pan_provider.dart';
 import '../../data/baidupan/baidu_token_manager.dart';
 import '../../data/baidupan/baidu_token_store.dart';
+import '../../domain/models/cloud_library.dart';
 import '../../domain/models/server_config.dart';
 import '../app_providers.dart';
 import '../ebooks/ebook_providers.dart';
@@ -97,6 +98,7 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
       if (!mounted) return;
 
       await tokenStore.write(serverId, token);
+      await _syncLibraries(storage, serverId, token.authorizedPaths);
 
       final info = await _fetchUserInfo(
         serverId: serverId,
@@ -146,6 +148,26 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
         _phase = _AuthPhase.error;
         _error = _messageOf(e);
       });
+    }
+  }
+
+  /// 首次授权时按目录名自动生成媒体库；重新授权时裁剪超出新授权范围的目录。
+  Future<void> _syncLibraries(
+    LocalStorage storage,
+    String serverId,
+    List<String> authorizedPaths,
+  ) async {
+    final existing = storage.loadCloudLibraries(serverId);
+    if (existing.isEmpty) {
+      final auto = librariesFromAuthorizedPaths(authorizedPaths);
+      if (auto.isNotEmpty) {
+        await storage.saveCloudLibraries(serverId, auto);
+      }
+      return;
+    }
+    final scoped = filterCloudLibrariesUnderRoots(existing, authorizedPaths);
+    if (scoped.length != existing.length) {
+      await storage.saveCloudLibraries(serverId, scoped);
     }
   }
 
@@ -341,7 +363,7 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
               ),
               const SizedBox(height: 2),
               const Text(
-                '授权指定目录后，将扫描其中的视频与电子书（.mobi / .azw3），通过 SVIP 直链流畅播放与阅读',
+                '授权指定目录后，将按媒体库目录类型定向扫描其中的影视与电子书（.mobi / .azw3），通过 SVIP 直链流畅播放与阅读',
                 style: TextStyle(
                   fontSize: 13,
                   color: AppTheme.textSecondary,
@@ -474,6 +496,8 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
           ),
           SizedBox(height: 12),
           _BulletLine('点击下方按钮跳转系统浏览器，使用百度账号登录并选择要授权的目录'),
+          SizedBox(height: 8),
+          _BulletLine('授权后可在服务器菜单「媒体库目录」中为影视 / 电子书 / 音乐指定子目录，扫描更快更精准'),
           SizedBox(height: 8),
           _BulletLine('授权有效期 30 天，过期后会自动刷新，无需重复登录'),
           SizedBox(height: 8),

@@ -1,7 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nxplayer/core/storage/local_storage.dart';
 import 'package:nxplayer/data/baidupan/baidu_catalog.dart';
+import 'package:nxplayer/data/baidupan/baidu_config.dart';
+import 'package:nxplayer/data/baidupan/baidu_oauth.dart';
+import 'package:nxplayer/data/baidupan/baidu_pan_client.dart';
+import 'package:nxplayer/data/baidupan/baidu_pan_provider.dart';
+import 'package:nxplayer/data/baidupan/baidu_token_manager.dart';
+import 'package:nxplayer/data/baidupan/baidu_token_store.dart';
 import 'package:nxplayer/domain/baidupan/media_name_parser.dart';
+import 'package:nxplayer/domain/models/cloud_library.dart';
 import 'package:nxplayer/domain/models/media_item.dart';
 import 'package:nxplayer/domain/models/server_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -436,4 +443,151 @@ void main() {
       expect(unauth.isAuthenticated, isFalse);
     });
   });
+
+  group('BaiduPanProvider 媒体库定向扫描', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+
+    ServerConfig buildServer(String id) {
+      return ServerConfig(
+        id: id,
+        name: '百度网盘',
+        type: ServerType.baiduPan,
+        url: 'pan.baidu.com',
+        username: 'user',
+        userId: 'uk-1',
+        accessToken: '',
+        createdAt: DateTime.utc(2026, 1, 1),
+        authorizedPaths: const ['/资源', '/电影'],
+      );
+    }
+
+    BaiduCloudFile videoFile(int fsId, String root, String name) {
+      return BaiduCloudFile(
+        fsId: fsId,
+        path: '$root/$name',
+        name: name,
+        size: 10,
+        mtime: 1,
+        category: 1,
+        isDir: false,
+      );
+    }
+
+    test('配置媒体库后只扫描影视/混合库并使用库名称', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = await LocalStorage.create();
+      final server = buildServer('b1');
+      await storage.saveCloudLibraries(server.id, [
+        const CloudLibrary(name: '我的电影', path: '/影视', type: CloudMediaType.video),
+        const CloudLibrary(name: '书库', path: '/电子书', type: CloudMediaType.ebook),
+        const CloudLibrary(name: '综合', path: '/综合', type: CloudMediaType.mixed),
+        const CloudLibrary(name: '歌单', path: '/音乐', type: CloudMediaType.music),
+      ]);
+      final client = _FakeBaiduClient((root) => [
+            videoFile(root == '/影视' ? 11 : 12, root, '流浪地球.2019.mkv'),
+          ]);
+      final provider = BaiduPanProvider(
+        config: server,
+        client: client,
+        tokenManager: client.tokenManager,
+        storage: storage,
+      );
+
+      final result = await provider.rescan();
+
+      expect(client.requestedRoots.toSet(), {'/影视', '/综合'});
+      expect(result.totalVideos, 2);
+      expect(result.roots.toSet(), {'/影视', '/综合'});
+
+      final libraries = await provider.getLibraries();
+      final names = {
+        for (final lib in libraries) baiduLibraryRoot(lib.id): lib.name,
+      };
+      expect(names, {'/影视': '我的电影', '/综合': '综合'});
+      expect(storage.loadBaiduCacheRaw(server.id), contains('/影视'));
+    });
+
+    test('仅配置电子书/音乐库时视频扫描为空', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = await LocalStorage.create();
+      final server = buildServer('b2');
+      await storage.saveCloudLibraries(server.id, [
+        const CloudLibrary(name: '书库', path: '/电子书', type: CloudMediaType.ebook),
+        const CloudLibrary(name: '歌单', path: '/音乐', type: CloudMediaType.music),
+      ]);
+      final client = _FakeBaiduClient((root) => [videoFile(31, root, 'a.2019.mkv')]);
+      final provider = BaiduPanProvider(
+        config: server,
+        client: client,
+        tokenManager: client.tokenManager,
+        storage: storage,
+      );
+
+      final result = await provider.rescan();
+
+      expect(client.requestedRoots, isEmpty);
+      expect(result.totalVideos, 0);
+      expect(await provider.getLibraries(), isEmpty);
+    });
+
+    test('未配置媒体库时回退扫描全部授权目录', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = await LocalStorage.create();
+      final server = buildServer('b3');
+      final client = _FakeBaiduClient(
+        (root) => [videoFile(root == '/资源' ? 21 : 22, root, 'a.2019.mkv')],
+      );
+      final provider = BaiduPanProvider(
+        config: server,
+        client: client,
+        tokenManager: client.tokenManager,
+        storage: storage,
+      );
+
+      final result = await provider.rescan();
+
+      expect(client.requestedRoots.toSet(), {'/资源', '/电影'});
+      expect(result.totalVideos, 2);
+      final libraries = await provider.getLibraries();
+      final names = {
+        for (final lib in libraries) baiduLibraryRoot(lib.id): lib.name,
+      };
+      expect(names, {'/资源': '资源', '/电影': '电影'});
+    });
+  });
+}
+
+class _FakeBaiduClient extends BaiduPanClient {
+  final List<String> requestedRoots = [];
+  final List<BaiduCloudFile> Function(String root) responder;
+
+  _FakeBaiduClient(this.responder)
+      : super(
+          tokenManager: BaiduTokenManager(
+            serverId: 'test',
+            store: BaiduTokenStore(),
+            oauth: BaiduOAuthService(
+              config: const BaiduConfig(
+                appKey: '',
+                secretKey: '',
+                redirectUri: '',
+              ),
+            ),
+          ),
+        );
+
+  @override
+  Future<BaiduCategoryPage> categoryListVideos(
+    String parentPath, {
+    int start = 0,
+    int limit = 1000,
+  }) async {
+    requestedRoots.add(parentPath);
+    final files = responder(parentPath);
+    return BaiduCategoryPage(
+      files: files,
+      nextStart: start + files.length,
+      hasMore: false,
+    );
+  }
 }

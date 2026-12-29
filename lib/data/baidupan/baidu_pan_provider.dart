@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../core/storage/local_storage.dart';
 import '../../domain/baidupan/media_name_parser.dart';
+import '../../domain/models/cloud_library.dart';
 import '../../domain/models/media_item.dart';
 import '../../domain/models/playback_info.dart';
 import '../../domain/models/server_config.dart';
@@ -172,16 +173,25 @@ class BaiduPanProvider implements MediaServerProvider {
     return cache;
   }
 
+  /// 视频扫描根目录：已配置媒体库时只扫描影视/混合库，否则回退到全部授权目录。
+  List<String> _resolveVideoRoots(BaiduCatalogCache cache) {
+    final libraries = storage.loadCloudLibraries(config.id);
+    if (libraries.isNotEmpty) {
+      final roots = mediaLibraryRoots(libraries, CloudMediaType.video);
+      return roots.isEmpty ? const <String>[] : normalizeBaiduRoots(roots);
+    }
+    return normalizeBaiduRoots(
+      config.authorizedPaths.isNotEmpty ? config.authorizedPaths : cache.roots,
+    );
+  }
+
   BaiduCatalogIndex _getIndex() {
     final cached = _index;
     if (cached != null) return cached;
     final cache = _loadCache();
-    final roots = config.authorizedPaths.isNotEmpty
-        ? config.authorizedPaths
-        : cache.roots;
     final index = BaiduCatalogIndex.build(
       videos: cache.videos,
-      configuredRoots: roots,
+      configuredRoots: _resolveVideoRoots(cache),
     );
     _index = index;
     return index;
@@ -223,12 +233,13 @@ class BaiduPanProvider implements MediaServerProvider {
   // 扫描云端目录
   // -------------------------------------------------------------------------
 
-  /// 全量扫描授权目录，重建视频缓存（保留已获取的时长/分辨率等元信息）。
+  /// 全量扫描媒体库目录（未配置媒体库时为授权目录），重建视频缓存
+  /// （保留已获取的时长/分辨率等元信息）。
   Future<BaiduScanResult> rescan({
     void Function(BaiduScanProgress progress)? onProgress,
   }) async {
-    final roots = normalizeBaiduRoots(config.authorizedPaths);
     final oldCache = _loadCache();
+    final roots = _resolveVideoRoots(oldCache);
     final oldByFsId = {for (final v in oldCache.videos) v.fsId: v};
     final seen = <int>{};
     final videos = <BaiduVideoRecord>[];
@@ -297,6 +308,9 @@ class BaiduPanProvider implements MediaServerProvider {
   @override
   Future<List<MediaLibrary>> getLibraries() async {
     final index = _getIndex();
+    final nameByPath = {
+      for (final lib in storage.loadCloudLibraries(config.id)) lib.path: lib.name,
+    };
     return index.roots.map((root) {
       String? cover;
       final seriesList = index.seriesByRoot[root] ?? const <BaiduSeriesEntry>[];
@@ -340,7 +354,7 @@ class BaiduPanProvider implements MediaServerProvider {
       }
       return MediaLibrary(
         id: baiduLibraryId(root),
-        name: index.libraryNames[root] ?? '百度网盘',
+        name: nameByPath[root] ?? index.libraryNames[root] ?? '百度网盘',
         collectionType: 'movies',
         imageUrl: cover,
       );

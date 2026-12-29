@@ -6,7 +6,9 @@ import '../baidupan/baidu_pan_client.dart';
 import '../baidupan/baidu_token_manager.dart';
 import '../ebooks/ebook_library_service.dart';
 
-/// 百度网盘电子书来源：递归遍历授权目录，筛选 .mobi / .azw3 / .azw 文件。
+/// 百度网盘电子书来源：递归遍历电子书媒体库目录，筛选 .mobi / .azw3 / .azw 文件。
+///
+/// 只应传入电子书/混合媒体库根目录（由 EbookLibraryService.resolveEbookRoots 解析）。
 class BaiduEbookSource implements CloudEbookSource {
   static const int _pageLimit = 1000;
   static const int _pacingMs = 120;
@@ -129,11 +131,20 @@ class BaiduEbookSource implements CloudEbookSource {
     );
   }
 
+  static const _skippedDirs = {
+    r'$RECYCLE.BIN',
+    r'$$RECYCLE.BIN',
+    '#recycle',
+    '@eaDir',
+    '@Recycle',
+    'lost+found',
+    'System Volume Information',
+  };
+
   static bool _skipDir(String name) {
     if (name.isEmpty) return true;
     if (name.startsWith('.')) return true;
-    if (name == r'$RECYCLE.BIN' || name == r'$$RECYCLE.BIN') return true;
-    return false;
+    return _skippedDirs.contains(name);
   }
 
   static String _joinPath(String dir, String name) {

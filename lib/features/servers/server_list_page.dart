@@ -5,9 +5,11 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/emby/emby_provider.dart';
+import '../../domain/models/cloud_library.dart';
 import '../../domain/models/server_config.dart';
 import '../app_providers.dart';
 import '../baidu/baidu_auth_sheet.dart';
+import '../baidu/baidu_library_sheet.dart';
 import '../baidu/baidu_scan_sheet.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/skeleton.dart';
@@ -85,6 +87,7 @@ class ServerListPage extends ConsumerWidget {
           .read(activeServerIdProvider.notifier)
           .selectServer(result.config.id);
     }
+    ref.read(cloudLibraryRevisionProvider.notifier).bump();
     _invalidateCatalog(ref);
 
     if (!context.mounted) return;
@@ -120,6 +123,28 @@ class ServerListPage extends ConsumerWidget {
       );
     } else if (outcome == 'reauth') {
       await _openBaiduAuthSheet(context, ref, existing: server);
+    }
+  }
+
+  Future<void> _openConfigureLibraries(
+    BuildContext context,
+    WidgetRef ref,
+    ServerConfig server,
+  ) async {
+    final rescan = await showModalBottomSheet<bool>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: Colors.black.withValues(alpha: 0.62),
+      builder: (context) => BaiduLibrarySheet(server: server),
+    );
+    if (!context.mounted) return;
+    ref.read(cloudLibraryRevisionProvider.notifier).bump();
+    if (rescan == true) {
+      await _openRescan(context, ref, server);
+    } else {
+      _invalidateCatalog(ref);
     }
   }
 
@@ -160,6 +185,8 @@ class ServerListPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final servers = ref.watch(serverListProvider);
     final activeServer = ref.watch(activeServerProvider);
+    ref.watch(cloudLibraryRevisionProvider);
+    final storage = ref.read(localStorageProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -193,6 +220,9 @@ class ServerListPage extends ConsumerWidget {
                 return _ServerCard(
                   server: server,
                   isActive: isActive,
+                  libraries: server.type == ServerType.baiduPan
+                      ? storage.loadCloudLibraries(server.id)
+                      : const [],
                   onTap: () async {
                     await ref
                         .read(activeServerIdProvider.notifier)
@@ -207,6 +237,9 @@ class ServerListPage extends ConsumerWidget {
                       : () => _openAddSheet(context, ref, existing: server),
                   onRescan: server.type == ServerType.baiduPan
                       ? () => _openRescan(context, ref, server)
+                      : null,
+                  onConfigureLibraries: server.type == ServerType.baiduPan
+                      ? () => _openConfigureLibraries(context, ref, server)
                       : null,
                   onReauth: server.type == ServerType.baiduPan
                       ? () =>
@@ -223,28 +256,40 @@ class ServerListPage extends ConsumerWidget {
 class _ServerCard extends StatelessWidget {
   final ServerConfig server;
   final bool isActive;
+  final List<CloudLibrary> libraries;
   final VoidCallback onTap;
   final VoidCallback? onEdit;
   final VoidCallback? onRescan;
   final VoidCallback? onReauth;
+  final VoidCallback? onConfigureLibraries;
   final VoidCallback onDelete;
 
   const _ServerCard({
     required this.server,
     required this.isActive,
+    this.libraries = const [],
     required this.onTap,
     this.onEdit,
     this.onRescan,
     this.onReauth,
+    this.onConfigureLibraries,
     required this.onDelete,
   });
 
   String _baiduPathSummary() {
+    if (libraries.isNotEmpty) {
+      final counts = <String, int>{};
+      for (final lib in libraries) {
+        counts[lib.type.label] = (counts[lib.type.label] ?? 0) + 1;
+      }
+      final parts = counts.entries.map((e) => '${e.key} ${e.value}').join(' · ');
+      return '媒体库：$parts';
+    }
     final paths = server.authorizedPaths;
-    if (paths.isEmpty) return '已授权全部目录';
+    if (paths.isEmpty) return '未配置媒体库 · 已授权全部目录';
     final shown = paths.take(2).join('、');
     final extra = paths.length > 2 ? ' 等 ${paths.length} 个目录' : '';
-    return '已授权：$shown$extra';
+    return '未配置媒体库 · 已授权：$shown$extra';
   }
 
   @override
@@ -466,6 +511,8 @@ class _ServerCard extends StatelessWidget {
                     onSelected: (value) {
                       if (value == 'rescan') {
                         onRescan?.call();
+                      } else if (value == 'libraries') {
+                        onConfigureLibraries?.call();
                       } else if (value == 'reauth') {
                         onReauth?.call();
                       } else if (value == 'edit') {
@@ -484,6 +531,18 @@ class _ServerCard extends StatelessWidget {
                               Icon(Icons.refresh_rounded, size: 18),
                               SizedBox(width: 10),
                               Text('重新扫描'),
+                            ],
+                          ),
+                        ),
+                      if (onConfigureLibraries != null)
+                        const PopupMenuItem(
+                          value: 'libraries',
+                          height: 42,
+                          child: Row(
+                            children: [
+                              Icon(Icons.folder_copy_outlined, size: 18),
+                              SizedBox(width: 10),
+                              Text('媒体库目录'),
                             ],
                           ),
                         ),

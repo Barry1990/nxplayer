@@ -62,6 +62,7 @@ class ServerListNotifier extends Notifier<List<ServerConfig>> {
         await storage.clearBaiduCache(server.id);
         await storage.clearBaiduProgress(server.id);
         await storage.clearScrapeCache(server.id);
+        await storage.clearCloudLibraries(server.id);
       }
       // 清理该服务器的电子书书架目录、阅读进度与本地解析缓存
       await storage.clearEbookCatalog(server.id);
@@ -187,6 +188,19 @@ class ScrapeRevisionNotifier extends Notifier<int> {
 
 final scrapeRevisionProvider =
     NotifierProvider<ScrapeRevisionNotifier, int>(ScrapeRevisionNotifier.new);
+
+/// 云盘媒体库目录配置版本号：配置变更后递增，驱动服务器卡片摘要刷新。
+class CloudLibraryRevisionNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state = state + 1;
+}
+
+final cloudLibraryRevisionProvider =
+    NotifierProvider<CloudLibraryRevisionNotifier, int>(
+  CloudLibraryRevisionNotifier.new,
+);
 
 class ScrapeStatus {
   final bool running;

@@ -3,6 +3,7 @@ import 'package:nxplayer/core/storage/local_storage.dart';
 import 'package:nxplayer/data/ebooks/ebook_library_service.dart';
 import 'package:nxplayer/domain/ebooks/cloud_ebook_source.dart';
 import 'package:nxplayer/domain/ebooks/ebook_models.dart';
+import 'package:nxplayer/domain/models/cloud_library.dart';
 import 'package:nxplayer/domain/models/server_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -11,6 +12,7 @@ class _FakeEbookSource implements CloudEbookSource {
   final ServerConfig config;
 
   final List<CloudEbookFile> files;
+  List<String> lastRoots = const [];
 
   @override
   final String driveName = 'FakeDrive';
@@ -25,6 +27,7 @@ class _FakeEbookSource implements CloudEbookSource {
     required List<String> roots,
     void Function(CloudScanProgress progress)? onProgress,
   }) async {
+    lastRoots = List<String>.from(roots);
     for (var i = 0; i < files.length; i++) {
       onProgress?.call(
         CloudScanProgress(
@@ -117,6 +120,38 @@ void main() {
     expect(first.serverId, server.id);
     expect(first.format, EbookFormat.azw3);
     expect(first.root, '/漫画');
+  });
+
+  test('scan roots follow configured media libraries when present', () async {
+    await storage.saveCloudLibraries(server.id, [
+      const CloudLibrary(name: '影视', path: '/视频', type: CloudMediaType.video),
+      const CloudLibrary(name: '漫画', path: '/漫画', type: CloudMediaType.ebook),
+      const CloudLibrary(name: '综合', path: '/综合', type: CloudMediaType.mixed),
+      const CloudLibrary(name: '音乐', path: '/音乐', type: CloudMediaType.music),
+    ]);
+    final source = _FakeEbookSource(server, [
+      file(id: '1', name: 'A.mobi', root: '/漫画'),
+      file(id: '2', name: 'B.mobi', root: '/综合'),
+    ]);
+
+    final outcome = await service.scan(server: server, source: source);
+
+    expect(source.lastRoots.toSet(), {'/漫画', '/综合'});
+    expect(outcome.roots.toSet(), {'/漫画', '/综合'});
+    expect(outcome.totalBooks, 2);
+  });
+
+  test('only video libraries yields empty ebook roots', () async {
+    await storage.saveCloudLibraries(server.id, [
+      const CloudLibrary(name: '影视', path: '/视频', type: CloudMediaType.video),
+    ]);
+    final source = _FakeEbookSource(server, []);
+
+    final outcome = await service.scan(server: server, source: source);
+
+    expect(source.lastRoots, isEmpty);
+    expect(outcome.roots, isEmpty);
+    expect(outcome.totalBooks, 0);
   });
 
   test('rescan preserves parsed metadata for unchanged files only', () async {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../domain/models/cloud_library.dart';
 import '../../domain/models/player_settings.dart';
 import '../../domain/models/server_config.dart';
 
@@ -83,6 +84,40 @@ class LocalStorage {
 
   Future<void> saveRecentSearches(List<String> queries) async {
     await _prefs.setStringList(_recentSearchesKey, queries);
+  }
+
+  // ---------- 云盘媒体库目录配置 ----------
+
+  static String _cloudLibrariesKey(String serverId) =>
+      'nxplayer_cloud_libraries_$serverId';
+
+  List<CloudLibrary> loadCloudLibraries(String serverId) {
+    final raw = _prefs.getString(_cloudLibrariesKey(serverId));
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return normalizeCloudLibraries(
+        decoded
+            .whereType<Map<String, dynamic>>()
+            .map(CloudLibrary.fromJson),
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> saveCloudLibraries(
+    String serverId,
+    List<CloudLibrary> libraries,
+  ) async {
+    final normalized = normalizeCloudLibraries(libraries);
+    final encoded = jsonEncode(normalized.map((e) => e.toJson()).toList());
+    await _prefs.setString(_cloudLibrariesKey(serverId), encoded);
+  }
+
+  Future<void> clearCloudLibraries(String serverId) async {
+    await _prefs.remove(_cloudLibrariesKey(serverId));
   }
 
   // ---------- 百度网盘本地目录缓存与播放进度 ----------

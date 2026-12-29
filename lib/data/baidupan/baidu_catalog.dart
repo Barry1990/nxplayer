@@ -365,11 +365,14 @@ class BaiduCatalogIndex {
     required List<BaiduVideoRecord> videos,
     required List<String> configuredRoots,
   }) {
-    final roots = normalizeBaiduRoots(
-      configuredRoots.isNotEmpty
-          ? configuredRoots
-          : videos.map((v) => v.root).where((r) => r.isNotEmpty),
-    );
+    final List<String> roots;
+    if (configuredRoots.isNotEmpty) {
+      roots = normalizeBaiduRoots(configuredRoots);
+    } else {
+      final derived =
+          videos.map((v) => v.root).where((r) => r.isNotEmpty).toSet();
+      roots = derived.isEmpty ? const [] : normalizeBaiduRoots(derived);
+    }
 
     final moviesByRoot = <String, List<BaiduMovieEntry>>{
       for (final r in roots) r: <BaiduMovieEntry>[],
