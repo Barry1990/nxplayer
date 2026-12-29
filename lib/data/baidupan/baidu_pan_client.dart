@@ -313,10 +313,38 @@ class BaiduPanClient {
     String parentPath, {
     int start = 0,
     int limit = 1000,
+  }) {
+    return _categoryList(
+      1,
+      parentPath,
+      start: start,
+      limit: limit,
+    );
+  }
+
+  /// 递归列出指定目录下的全部音频（category=2，每页最多 1000）。
+  Future<BaiduCategoryPage> categoryListAudio(
+    String parentPath, {
+    int start = 0,
+    int limit = 1000,
+  }) {
+    return _categoryList(
+      2,
+      parentPath,
+      start: start,
+      limit: limit,
+    );
+  }
+
+  Future<BaiduCategoryPage> _categoryList(
+    int category,
+    String parentPath, {
+    int start = 0,
+    int limit = 1000,
   }) async {
     final data = await _get('/rest/2.0/xpan/multimedia', {
       'method': 'categorylist',
-      'category': 1,
+      'category': category,
       'parent_path': parentPath,
       'recursion': 1,
       'start': start,

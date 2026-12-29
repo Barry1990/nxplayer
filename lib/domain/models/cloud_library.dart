@@ -4,7 +4,7 @@ enum CloudMediaType {
   video('影视', '只扫描该目录下的视频文件'),
   ebook('电子书', '只扫描该目录下的 .mobi / .azw3 电子书'),
   mixed('混合', '按扩展名自动区分视频与电子书'),
-  music('音乐', '仅标记目录（音乐库索引开发中），不参与影视/电子书扫描');
+  music('音乐', '扫描该目录下的音频文件（MP3 / FLAC / WAV 等）');
 
   const CloudMediaType(this.label, this.description);
 

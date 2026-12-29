@@ -142,15 +142,40 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
-              padding: EdgeInsets.fromLTRB(hPad, 10, hPad, 0),
-              child: const Text(
-                '搜索',
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.6,
-                  color: AppTheme.textPrimary,
-                ),
+              padding: EdgeInsets.fromLTRB(
+                context.canPop() ? hPad - 14 : hPad,
+                10,
+                hPad,
+                0,
+              ),
+              child: Row(
+                children: [
+                  if (context.canPop())
+                    IconButton(
+                      tooltip: '返回',
+                      icon: const Icon(
+                        Icons.arrow_back_rounded,
+                        size: 23,
+                        color: AppTheme.textPrimary,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
+                      onPressed: () => context.pop(),
+                    ),
+                  if (context.canPop()) const SizedBox(width: 4),
+                  const Text(
+                    '搜索',
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.6,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                ],
               ),
             ),
             Padding(

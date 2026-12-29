@@ -6,6 +6,9 @@ import '../../core/theme/app_theme.dart';
 import '../../domain/models/reader_settings.dart';
 import '../app_providers.dart';
 import '../ebooks/ebook_providers.dart';
+import '../music/music_enrichment_providers.dart';
+import '../music/music_library_providers.dart';
+import '../music/music_settings_page.dart';
 import 'about_page.dart';
 import 'metadata_settings_page.dart';
 import 'playback_settings_page.dart';
@@ -29,6 +32,9 @@ class SettingsPage extends ConsumerWidget {
     final readerSettings = ref.watch(readerSettingsProvider);
     final activeServer = ref.watch(activeServerProvider);
     final tmdbConfig = ref.watch(tmdbConfigProvider);
+    final musicSettings = ref.watch(musicSettingsProvider);
+    final musicLibrary = ref.watch(musicLibraryProvider);
+    final musicEnrichment = ref.watch(musicEnrichmentProvider);
     final palette = ReaderThemePalette.byIndex(readerSettings.textThemeIndex);
 
     return Scaffold(
@@ -59,6 +65,16 @@ class SettingsPage extends ConsumerWidget {
                     subtitle:
                         '排版 ${palette.name} · 字号 ${readerSettings.textFontSize} · 漫画 ${readerSettings.comicMode.label}',
                     onTap: () => _push(context, const ReaderSettingsPage()),
+                  ),
+                  const SettingsGroupDivider(),
+                  SettingsTile(
+                    icon: Icons.library_music_rounded,
+                    iconColor: AppTheme.primarySoft,
+                    title: '音乐设置',
+                    subtitle: musicEnrichment.running
+                        ? '音乐库 ${musicLibrary.tracks.length} 首 · 正在补全封面与歌词'
+                        : '音乐库 ${musicLibrary.tracks.length} 首 · 缓存上限 ${_formatMusicCacheCap(musicSettings.cacheMaxBytes)}',
+                    onTap: () => _push(context, const MusicSettingsPage()),
                   ),
                 ],
               ),
@@ -109,4 +125,10 @@ class SettingsPage extends ConsumerWidget {
       ),
     );
   }
+}
+
+String _formatMusicCacheCap(int bytes) {
+  const gb = 1024 * 1024 * 1024;
+  if (bytes >= gb && bytes % gb == 0) return '${bytes ~/ gb} GB';
+  return '${bytes ~/ (1024 * 1024)} MB';
 }

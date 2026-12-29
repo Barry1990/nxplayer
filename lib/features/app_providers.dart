@@ -10,6 +10,7 @@ import '../data/baidupan/baidu_pan_provider.dart';
 import '../data/baidupan/baidu_token_store.dart';
 import '../data/ebooks/book_cache_manager.dart';
 import '../data/emby/emby_provider.dart';
+import '../data/music/music_catalog_store.dart';
 import '../data/scraping/scrape_store.dart';
 import '../data/scraping/tmdb_config.dart';
 import '../domain/models/media_item.dart';
@@ -71,6 +72,12 @@ class ServerListNotifier extends Notifier<List<ServerConfig>> {
         await cacheManager.deleteServer(server.id);
       } catch (_) {
         // 缓存目录清理失败不阻塞删除
+      }
+      // 清理该服务器的音乐目录、歌词/封面与音频缓存
+      try {
+        await MusicCatalogStore().deleteServer(server.id);
+      } catch (_) {
+        // 音乐缓存清理失败不阻塞删除
       }
     }
 

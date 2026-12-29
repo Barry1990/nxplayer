@@ -12,13 +12,22 @@ import 'ebooks/bookshelf_page.dart';
 import 'ebooks/reader_page.dart';
 import 'home/home_page.dart';
 import 'library/library_page.dart';
+import 'music/mini_player.dart';
+import 'music/music_detail_pages.dart';
+import 'music/music_list_pages.dart';
+import 'music/music_page.dart';
+import 'music/music_settings_page.dart';
+import 'music/now_playing_page.dart';
 import 'player/player_page.dart';
 import 'search/search_page.dart';
 import 'servers/server_list_page.dart';
 import 'settings/settings_page.dart';
 
+final rootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'root');
+
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/',
     routes: [
       StatefulShellRoute.indexedStack(
@@ -45,8 +54,54 @@ final routerProvider = Provider<GoRouter>((ref) {
           StatefulShellBranch(
             routes: [
               GoRoute(
-                path: '/search',
-                builder: (context, state) => const SearchPage(),
+                path: '/music',
+                builder: (context, state) => const MusicPage(),
+                routes: [
+                  GoRoute(
+                    path: 'favorites',
+                    builder: (context, state) => const MusicFavoritesPage(),
+                  ),
+                  GoRoute(
+                    path: 'cached',
+                    builder: (context, state) => const MusicCachedPage(),
+                  ),
+                  GoRoute(
+                    path: 'recent',
+                    builder: (context, state) => const MusicRecentPage(),
+                  ),
+                  GoRoute(
+                    path: 'playlists',
+                    builder: (context, state) => const MusicPlaylistsPage(),
+                  ),
+                  GoRoute(
+                    path: 'playlist',
+                    builder: (context, state) => MusicPlaylistDetailPage(
+                      playlistId: state.uri.queryParameters['id'] ?? '',
+                    ),
+                  ),
+                  GoRoute(
+                    path: 'album',
+                    builder: (context, state) => MusicAlbumDetailPage(
+                      albumKey: state.uri.queryParameters['key'] ?? '',
+                    ),
+                  ),
+                  GoRoute(
+                    path: 'artist',
+                    builder: (context, state) => MusicArtistDetailPage(
+                      artistName: state.uri.queryParameters['name'] ?? '',
+                    ),
+                  ),
+                  GoRoute(
+                    path: 'now',
+                    parentNavigatorKey: rootNavigatorKey,
+                    builder: (context, state) => const NowPlayingPage(),
+                  ),
+                  GoRoute(
+                    path: 'settings',
+                    parentNavigatorKey: rootNavigatorKey,
+                    builder: (context, state) => const MusicSettingsPage(),
+                  ),
+                ],
               ),
             ],
           ),
@@ -67,6 +122,10 @@ final routerProvider = Provider<GoRouter>((ref) {
             ],
           ),
         ],
+      ),
+      GoRoute(
+        path: '/search',
+        builder: (context, state) => const SearchPage(),
       ),
       GoRoute(
         path: '/reader/:id',
@@ -205,6 +264,10 @@ class AdaptiveScaffold extends ConsumerWidget {
                             onTap: () => _onTap(i),
                           ),
                         const Spacer(),
+                        MusicMiniPlayer(
+                          sidebar: true,
+                          expanded: showExpanded,
+                        ),
                         if (activeServer != null)
                           Padding(
                             padding: const EdgeInsets.all(12),
@@ -271,9 +334,15 @@ class AdaptiveScaffold extends ConsumerWidget {
         return Scaffold(
           extendBody: true,
           body: navigationShell,
-          bottomNavigationBar: _MobileTabBar(
-            currentIndex: navigationShell.currentIndex,
-            onTap: _onTap,
+          bottomNavigationBar: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const MusicMiniPlayer(),
+              _MobileTabBar(
+                currentIndex: navigationShell.currentIndex,
+                onTap: _onTap,
+              ),
+            ],
           ),
         );
       },
@@ -293,9 +362,9 @@ const _navDestinations = [
     label: '书架',
   ),
   (
-    icon: Icons.search_rounded,
-    selectedIcon: Icons.search_rounded,
-    label: '搜索',
+    icon: Icons.library_music_outlined,
+    selectedIcon: Icons.library_music_rounded,
+    label: '音乐',
   ),
   (
     icon: Icons.dns_outlined,

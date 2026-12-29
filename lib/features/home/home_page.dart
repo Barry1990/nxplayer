@@ -437,7 +437,7 @@ class _HeroBannerState extends State<_HeroBanner> {
                       icon: Icons.search_rounded,
                       tooltip: '搜索媒体库',
                       size: isMobile ? 36 : 38,
-                      onPressed: () => context.go('/search'),
+                      onPressed: () => context.push('/search'),
                     ),
                     const SizedBox(width: 8),
                     GlassIconButton(

@@ -16,6 +16,8 @@ import '../../domain/models/cloud_library.dart';
 import '../../domain/models/server_config.dart';
 import '../app_providers.dart';
 import '../ebooks/ebook_providers.dart';
+import '../music/music_enrichment_providers.dart';
+import '../music/music_library_providers.dart';
 
 class BaiduAuthResult {
   final ServerConfig config;
@@ -53,6 +55,8 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
   int _scanned = 0;
   bool _scanningBooks = false;
   int _bookScanned = 0;
+  bool _scanningMusic = false;
+  int _musicScanned = 0;
   String? _error;
   ServerConfig? _config;
   Completer<void>? _cancelCompleter;
@@ -210,6 +214,8 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
       _scanRoot = '';
       _scanningBooks = false;
       _bookScanned = 0;
+      _scanningMusic = false;
+      _musicScanned = 0;
     });
     final provider = createBaiduPanProvider(
       config: config,
@@ -247,6 +253,31 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
         totalBooks = outcome?.totalBooks ?? 0;
       } catch (_) {
         // 电子书扫描失败不影响影视库授权完成
+      }
+      if (!mounted) return;
+      setState(() {
+        _scanningMusic = true;
+        _musicScanned = 0;
+      });
+      try {
+        final outcome = await ref
+            .read(musicLibraryProvider.notifier)
+            .scanServer(
+              config,
+              onProgress: (count) {
+                if (!mounted) return;
+                setState(() => _musicScanned = count);
+              },
+            );
+        if (outcome.totalTracks > 0 && mounted) {
+          Future<void>.microtask(() {
+            unawaited(
+              ref.read(musicEnrichmentProvider.notifier).ensureEnriched(),
+            );
+          });
+        }
+      } catch (_) {
+        // 音乐扫描失败不影响影视库与电子书授权完成
       }
       if (!mounted) return;
       Navigator.of(context).pop(
@@ -420,12 +451,16 @@ class _BaiduAuthSheetState extends ConsumerState<BaiduAuthSheet> {
         return [
           _buildProgress(
             spinner: true,
-            title: _scanningBooks ? '正在扫描网盘电子书…' : '正在扫描网盘视频…',
-            subtitle: _scanningBooks
-                ? '正在查找 .mobi / .azw3 漫画与电子书\n已发现 $_bookScanned 本'
-                : (_scanRoot.isEmpty
-                    ? '正在连接网盘读取目录，请保持应用在前台'
-                    : '目录 $_scanRoot · 第 $_scanPage 页\n已发现 $_scanned 个视频（仅读取文件列表，不会下载视频）'),
+            title: _scanningMusic
+                ? '正在扫描网盘音乐…'
+                : (_scanningBooks ? '正在扫描网盘电子书…' : '正在扫描网盘视频…'),
+            subtitle: _scanningMusic
+                ? '正在查找 MP3 / FLAC / WAV 等音频文件\n已发现 $_musicScanned 首'
+                : (_scanningBooks
+                    ? '正在查找 .mobi / .azw3 漫画与电子书\n已发现 $_bookScanned 本'
+                    : (_scanRoot.isEmpty
+                        ? '正在连接网盘读取目录，请保持应用在前台'
+                        : '目录 $_scanRoot · 第 $_scanPage 页\n已发现 $_scanned 个视频（仅读取文件列表，不会下载视频）')),
           ),
           const SizedBox(height: 18),
           const Text(

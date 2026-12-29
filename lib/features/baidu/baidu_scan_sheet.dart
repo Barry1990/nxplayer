@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +9,8 @@ import '../../data/baidupan/baidu_pan_provider.dart';
 import '../../domain/models/server_config.dart';
 import '../app_providers.dart';
 import '../ebooks/ebook_providers.dart';
+import '../music/music_enrichment_providers.dart';
+import '../music/music_library_providers.dart';
 
 enum _ScanPhase { scanning, done, error }
 
@@ -31,6 +35,9 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
   bool _scanningBooks = false;
   int _bookScanned = 0;
   int _totalBooks = 0;
+  bool _scanningMusic = false;
+  int _musicScanned = 0;
+  int _totalMusic = 0;
   String? _error;
 
   @override
@@ -49,6 +56,9 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
       _scanningBooks = false;
       _bookScanned = 0;
       _totalBooks = 0;
+      _scanningMusic = false;
+      _musicScanned = 0;
+      _totalMusic = 0;
     });
     final provider = createBaiduPanProvider(
       config: widget.server,
@@ -89,9 +99,37 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
       }
       if (!mounted) return;
       setState(() {
+        _scanningMusic = true;
+        _musicScanned = 0;
+      });
+      var totalMusic = 0;
+      try {
+        final outcome = await ref
+            .read(musicLibraryProvider.notifier)
+            .scanServer(
+              widget.server,
+              onProgress: (count) {
+                if (!mounted) return;
+                setState(() => _musicScanned = count);
+              },
+            );
+        totalMusic = outcome.totalTracks;
+        if (totalMusic > 0 && mounted) {
+          Future<void>.microtask(() {
+            unawaited(
+              ref.read(musicEnrichmentProvider.notifier).ensureEnriched(),
+            );
+          });
+        }
+      } catch (_) {
+        // 音乐扫描失败不影响视频与电子书索引更新
+      }
+      if (!mounted) return;
+      setState(() {
         _phase = _ScanPhase.done;
         _totalVideos = result.totalVideos;
         _totalBooks = totalBooks;
+        _totalMusic = totalMusic;
       });
     } catch (e) {
       if (!mounted) return;
@@ -203,7 +241,9 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  _scanningBooks ? '正在扫描网盘电子书…' : '正在扫描网盘视频…',
+                  _scanningMusic
+                      ? '正在扫描网盘音乐…'
+                      : (_scanningBooks ? '正在扫描网盘电子书…' : '正在扫描网盘视频…'),
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
@@ -212,11 +252,13 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  _scanningBooks
-                      ? '正在查找 .mobi / .azw3 漫画与电子书\n已发现 $_bookScanned 本'
-                      : (_scanRoot.isEmpty
-                          ? '正在连接网盘读取目录'
-                          : '目录 $_scanRoot · 第 $_scanPage 页\n已发现 $_scanned 个视频'),
+                  _scanningMusic
+                      ? '正在查找 MP3 / FLAC / WAV 等音频文件\n已发现 $_musicScanned 首'
+                      : (_scanningBooks
+                          ? '正在查找 .mobi / .azw3 漫画与电子书\n已发现 $_bookScanned 本'
+                          : (_scanRoot.isEmpty
+                              ? '正在连接网盘读取目录'
+                              : '目录 $_scanRoot · 第 $_scanPage 页\n已发现 $_scanned 个视频')),
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 12.5,
@@ -263,7 +305,7 @@ class _BaiduRescanSheetState extends ConsumerState<BaiduRescanSheet> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '共发现 $_totalVideos 个视频、$_totalBooks 本电子书，已更新本地索引',
+                  '共发现 $_totalVideos 个视频、$_totalBooks 本电子书、$_totalMusic 首歌曲，已更新本地索引',
                   style: const TextStyle(
                     fontSize: 12.5,
                     color: AppTheme.textSecondary,

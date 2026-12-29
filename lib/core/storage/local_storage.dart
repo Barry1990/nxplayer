@@ -14,6 +14,7 @@ class LocalStorage {
   static const _playerSettingsKey = 'nxplayer_player_settings';
   static const _recentSearchesKey = 'nxplayer_recent_searches';
   static const _tmdbSettingsKey = 'nxplayer_tmdb_settings';
+  static const _musicSettingsKey = 'nxplayer_music_settings';
 
   final SharedPreferences _prefs;
 
@@ -204,6 +205,12 @@ class LocalStorage {
   dynamic decodeRaw(String raw) => jsonDecode(raw);
 
   String encodeRaw(Object? value) => jsonEncode(value);
+
+  String? loadMusicSettingsRaw() => _prefs.getString(_musicSettingsKey);
+
+  Future<void> saveMusicSettingsRaw(String json) async {
+    await _prefs.setString(_musicSettingsKey, json);
+  }
 
   String? loadReaderSettingsRaw() => _prefs.getString(_readerSettingsKey);
 
