@@ -253,8 +253,11 @@ class ScrapeStatus {
 
 /// 后台刮削控制器：自动触发待刮削项，并暴露进度供设置页展示。
 class ScrapeStatusNotifier extends Notifier<ScrapeStatus> {
+  static const Duration _autoRunCooldown = Duration(minutes: 5);
+
   bool _running = false;
   String _lastConfigSignature = '';
+  DateTime? _lastAutoRunFinishedAt;
 
   @override
   ScrapeStatus build() => ScrapeStatus.idle;
@@ -266,9 +269,10 @@ class ScrapeStatusNotifier extends Notifier<ScrapeStatus> {
     final provider = ref.read(mediaServerProvider);
     if (provider is! BaiduPanProvider) return;
 
-    final signature = '${config.apiKey}|${config.apiBase}';
+    final signature = '${provider.config.id}|${config.apiKey}|${config.apiBase}';
     if (signature != _lastConfigSignature) {
       _lastConfigSignature = signature;
+      _lastAutoRunFinishedAt = null;
       state = ScrapeStatus.idle;
     }
     if (!provider.hasPendingScrape(force: force)) return;
@@ -276,6 +280,12 @@ class ScrapeStatusNotifier extends Notifier<ScrapeStatus> {
     if (!force &&
         state.lastRunCompleted &&
         (state.error != null || state.failed > 0)) {
+      return;
+    }
+    // 自动刮削冷却：避免缺集等边界条件下 scrape -> bump -> homeFeedProvider -> 再次自动刮削 的死循环
+    if (!force &&
+        _lastAutoRunFinishedAt != null &&
+        DateTime.now().difference(_lastAutoRunFinishedAt!) < _autoRunCooldown) {
       return;
     }
 
@@ -296,6 +306,9 @@ class ScrapeStatusNotifier extends Notifier<ScrapeStatus> {
           );
         },
       );
+      if (!force) {
+        _lastAutoRunFinishedAt = DateTime.now();
+      }
       state = ScrapeStatus(
         running: false,
         total: summary.total,
@@ -307,6 +320,9 @@ class ScrapeStatusNotifier extends Notifier<ScrapeStatus> {
         lastRunCompleted: true,
       );
     } catch (e) {
+      if (!force) {
+        _lastAutoRunFinishedAt = DateTime.now();
+      }
       state = ScrapeStatus(
         running: false,
         error: '$e',

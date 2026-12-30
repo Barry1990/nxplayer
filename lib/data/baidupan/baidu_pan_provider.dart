@@ -1053,7 +1053,7 @@ class BaiduPanProvider implements MediaServerProvider {
     final cb = onScrapeChanged;
     if (cb == null) return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (!force && now - _lastScrapeNotifyMs < 900) return;
+    if (!force && now - _lastScrapeNotifyMs < 2500) return;
     _lastScrapeNotifyMs = now;
     cb();
   }
@@ -1122,23 +1122,22 @@ class BaiduPanProvider implements MediaServerProvider {
         done++;
         if (entry.isMatched) {
           matched++;
+          _notifyScrapeChanged();
         } else {
           notFound++;
         }
-        _notifyScrapeChanged();
       } on TmdbException catch (e) {
         if (e.isAuthError) {
           error = e.message;
           break;
         }
         failed++;
-        _notifyScrapeChanged();
       } catch (_) {
         failed++;
       }
     }
     report('');
-    if (done > 0) _notifyScrapeChanged(force: true);
+    if (matched > 0) _notifyScrapeChanged(force: true);
     return ScrapeRunSummary(
       total: targets.length,
       matched: matched,

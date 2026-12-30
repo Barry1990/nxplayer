@@ -27,6 +27,8 @@ class MusicPlaybackState {
   final bool playing;
   final bool buffering;
   final bool loading;
+  /// 本次会话是否已主动触发过播放（冷启动仅恢复历史队列时为 false，stop 后置回 false）。
+  final bool sessionActive;
   final Duration position;
   final Duration duration;
   final bool shuffle;
@@ -46,6 +48,7 @@ class MusicPlaybackState {
     this.playing = false,
     this.buffering = false,
     this.loading = false,
+    this.sessionActive = false,
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.shuffle = false,
@@ -77,6 +80,7 @@ class MusicPlaybackState {
     bool? playing,
     bool? buffering,
     bool? loading,
+    bool? sessionActive,
     Duration? position,
     Duration? duration,
     bool? shuffle,
@@ -94,6 +98,7 @@ class MusicPlaybackState {
       playing: playing ?? this.playing,
       buffering: buffering ?? this.buffering,
       loading: loading ?? this.loading,
+      sessionActive: sessionActive ?? this.sessionActive,
       position: position ?? this.position,
       duration: duration ?? this.duration,
       shuffle: shuffle ?? this.shuffle,
@@ -213,6 +218,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
     return MusicPlaybackState(
       queueIds: queueIds,
       currentIndex: idx,
+      sessionActive: false,
       shuffle: shuffle,
       repeat: repeat,
       position: idx >= 0 ? position : Duration.zero,
@@ -529,6 +535,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
         playing: false,
         buffering: false,
         loading: false,
+        sessionActive: false,
         position: Duration.zero,
         duration: Duration.zero,
         clearError: true,
@@ -556,6 +563,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
       await _playTrackAt(state.currentIndex, startAt: startAt, autoPlay: true);
       return;
     }
+    _setState(state.copyWith(sessionActive: true));
     await _ensureEngine();
     await _activateSession();
     await _player?.play();
@@ -703,6 +711,9 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
   }
 
   Future<void> stop() async {
+    if (!state.sessionActive && !state.playing && _openedTrackId == null) {
+      return;
+    }
     await _player?.stop();
     _openedTrackId = null;
     _setState(
@@ -710,6 +721,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
         playing: false,
         buffering: false,
         loading: false,
+        sessionActive: false,
         position: Duration.zero,
       ),
     );
@@ -737,6 +749,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
         currentIndex: index,
         loading: true,
         buffering: false,
+        sessionActive: autoPlay ? true : state.sessionActive,
         position: startAt ?? Duration.zero,
         duration: track.duration ?? Duration.zero,
         clearError: true,

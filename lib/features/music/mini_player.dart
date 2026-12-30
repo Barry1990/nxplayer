@@ -25,9 +25,11 @@ class MusicMiniPlayer extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final track = ref.watch(musicCurrentTrackProvider);
-    if (track == null) return const SizedBox.shrink();
     final playback = ref.watch(musicPlaybackProvider);
+    final track = ref.watch(musicCurrentTrackProvider);
+    if (track == null || !playback.sessionActive) {
+      return const SizedBox.shrink();
+    }
     final notifier = ref.read(musicPlaybackProvider.notifier);
 
     void open() => context.push('/music/now');
@@ -76,6 +78,19 @@ class MusicMiniPlayer extends ConsumerWidget {
                     onPressed: () => unawaited(notifier.skipNext()),
                   ),
                 ],
+              ),
+              IconButton(
+                tooltip: '关闭播放条',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints:
+                    const BoxConstraints(minWidth: 28, minHeight: 28),
+                icon: const Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: AppTheme.textSecondary,
+                ),
+                onPressed: () => unawaited(notifier.stop()),
               ),
             ],
           ),
@@ -146,6 +161,18 @@ class MusicMiniPlayer extends ConsumerWidget {
                           ),
                     onPressed: () => unawaited(notifier.togglePlay()),
                   ),
+                  IconButton(
+                    tooltip: '关闭播放条',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 18,
+                      color: AppTheme.textSecondary,
+                    ),
+                    onPressed: () => unawaited(notifier.stop()),
+                  ),
                 ],
               ),
             ),
@@ -196,7 +223,7 @@ class MusicMiniPlayer extends ConsumerWidget {
                           : (track.duration ?? Duration.zero),
                     ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 7, 4, 7),
+                  padding: const EdgeInsets.fromLTRB(10, 7, 6, 7),
                   child: Row(
                     children: [
                       MusicCover(
@@ -235,29 +262,50 @@ class MusicMiniPlayer extends ConsumerWidget {
                       ),
                       IconButton(
                         tooltip: playback.playing ? '暂停' : '播放',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 36, minHeight: 36),
                         icon: playback.loading
                             ? const SizedBox(
-                                width: 22,
-                                height: 22,
+                                width: 20,
+                                height: 20,
                                 child: CircularProgressIndicator(strokeWidth: 2.2),
                               )
                             : Icon(
                                 playback.playing
                                     ? Icons.pause_rounded
                                     : Icons.play_arrow_rounded,
-                                size: 30,
+                                size: 28,
                                 color: AppTheme.primary,
                               ),
                         onPressed: () => unawaited(notifier.togglePlay()),
                       ),
                       IconButton(
                         tooltip: '下一首',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 34, minHeight: 34),
                         icon: const Icon(
                           Icons.skip_next_rounded,
-                          size: 26,
+                          size: 24,
                           color: AppTheme.textPrimary,
                         ),
                         onPressed: () => unawaited(notifier.skipNext()),
+                      ),
+                      IconButton(
+                        tooltip: '关闭播放条',
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints:
+                            const BoxConstraints(minWidth: 32, minHeight: 32),
+                        icon: const Icon(
+                          Icons.close_rounded,
+                          size: 20,
+                          color: AppTheme.textSecondary,
+                        ),
+                        onPressed: () => unawaited(notifier.stop()),
                       ),
                     ],
                   ),

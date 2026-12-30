@@ -21,6 +21,7 @@ import '../../domain/models/player_settings.dart';
 import '../../domain/player/player_engine.dart';
 import '../../domain/providers/media_server_provider.dart';
 import '../app_providers.dart';
+import '../music/music_playback_providers.dart';
 import '../widgets/glass_surface.dart';
 import 'player_controls_widgets.dart';
 
@@ -164,6 +165,11 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       startTicksOverride: widget.startPositionTicks,
     );
     _loadEpisodesIfNeeded(_currentItem);
+    // 进入视频播放时停止音乐并隐藏迷你播放条
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(ref.read(musicPlaybackProvider.notifier).stop());
+    });
     WakelockPlus.enable().catchError((_) {});
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     if (_isMobilePlatform) {

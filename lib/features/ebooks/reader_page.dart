@@ -13,6 +13,7 @@ import '../../data/ebooks/book_cache_manager.dart';
 import '../../domain/ebooks/book_document.dart';
 import '../../domain/ebooks/ebook_models.dart';
 import '../app_providers.dart';
+import '../music/music_playback_providers.dart';
 import 'comic_reader_view.dart';
 import 'ebook_providers.dart';
 import 'text_reader_view.dart';
@@ -48,7 +49,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       WakelockPlus.enable().catchError((_) {});
     }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _start());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // 进入阅读器时停止音乐并隐藏迷你播放条
+      unawaited(ref.read(musicPlaybackProvider.notifier).stop());
+      _start();
+    });
   }
 
   @override

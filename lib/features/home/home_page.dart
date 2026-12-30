@@ -75,6 +75,8 @@ class HomePage extends ConsumerWidget {
               onOpenSettings: () => context.go('/settings'),
             )
           : feedAsync.when(
+              skipLoadingOnReload: true,
+              skipLoadingOnRefresh: true,
               loading: () => const HomeSkeleton(),
               error: (error, _) => SafeArea(
                 child: EmptyStateView(
