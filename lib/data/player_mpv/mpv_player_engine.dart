@@ -160,6 +160,12 @@ class MpvPlayerEngine implements PlayerEngine {
         'demuxer-lavf-o',
         'allowed_extensions=ALL,protocol_whitelist=%${whitelist.length}%$whitelist',
       );
+      // 底层 TCP/HTTP 瞬断自动重连，降低远程代理或 4K 流偶发 0xffffff99/断流影响
+      await _safeSetProperty(
+        platform,
+        'stream-lavf-o',
+        'reconnect=1,reconnect_streamed=1,reconnect_delay_max=2',
+      );
     }
     await player.setRate(settings.defaultSpeed);
   }

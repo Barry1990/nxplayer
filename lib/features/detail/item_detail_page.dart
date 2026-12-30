@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/media_item.dart';
 import '../app_providers.dart';
+import '../widgets/ambient_backdrop.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/horizontal_carousel.dart';
 import '../widgets/poster_card.dart';
@@ -90,15 +91,22 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
               .toList();
           final techBadges = item.techInfo?.badges ?? const [];
 
-          return CustomScrollView(
-            controller: _scrollController,
-            slivers: [
-              // 全宽沉浸式头图
-              SliverAppBar(
-                expandedHeight: expandedHeight,
-                pinned: true,
-                backgroundColor: AppTheme.background,
-                surfaceTintColor: Colors.transparent,
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: AmbientBackdrop(
+                  imageUrl: item.backdropUrl ?? item.posterUrl,
+                ),
+              ),
+              CustomScrollView(
+                controller: _scrollController,
+                slivers: [
+                  // 全宽沉浸式头图
+                  SliverAppBar(
+                    expandedHeight: expandedHeight,
+                    pinned: true,
+                    backgroundColor: const Color(0xCC0D1320),
+                    surfaceTintColor: Colors.transparent,
                 titleSpacing: 0,
                 title: AnimatedOpacity(
                   opacity: _collapsed ? 1 : 0,
@@ -142,36 +150,49 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                     fit: StackFit.expand,
                     children: [
                       if (item.backdropUrl != null || item.posterUrl != null)
-                        CachedNetworkImage(
-                          imageUrl: item.backdropUrl ?? item.posterUrl!,
-                          fit: BoxFit.cover,
-                          memCacheWidth: 1280,
-                          alignment: isMobile
-                              ? const Alignment(0, -0.35)
-                              : const Alignment(0, -0.2),
-                          fadeInDuration: const Duration(milliseconds: 240),
-                          placeholder: (_, _) =>
-                              Container(color: AppTheme.surfaceHigh),
-                          errorWidget: (_, _, _) {
-                            final fallback = item.posterUrl;
-                            if (item.backdropUrl != null &&
-                                fallback != null &&
-                                fallback.isNotEmpty &&
-                                fallback != item.backdropUrl) {
-                              return CachedNetworkImage(
-                                imageUrl: fallback,
-                                fit: BoxFit.cover,
-                                memCacheWidth: 1000,
-                                alignment: const Alignment(0, -0.3),
-                                fadeInDuration: const Duration(
-                                  milliseconds: 220,
-                                ),
-                                errorWidget: (_, _, _) =>
-                                    Container(color: AppTheme.surfaceHigh),
-                              );
-                            }
-                            return Container(color: AppTheme.surfaceHigh);
-                          },
+                        ShaderMask(
+                          blendMode: BlendMode.dstIn,
+                          shaderCallback: (bounds) => const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.white,
+                              Colors.white,
+                              Colors.transparent,
+                            ],
+                            stops: [0.0, 0.56, 1.0],
+                          ).createShader(bounds),
+                          child: CachedNetworkImage(
+                            imageUrl: item.backdropUrl ?? item.posterUrl!,
+                            fit: BoxFit.cover,
+                            memCacheWidth: 1280,
+                            alignment: isMobile
+                                ? const Alignment(0, -0.35)
+                                : const Alignment(0, -0.2),
+                            fadeInDuration: const Duration(milliseconds: 240),
+                            placeholder: (_, _) =>
+                                Container(color: AppTheme.surfaceHigh),
+                            errorWidget: (_, _, _) {
+                              final fallback = item.posterUrl;
+                              if (item.backdropUrl != null &&
+                                  fallback != null &&
+                                  fallback.isNotEmpty &&
+                                  fallback != item.backdropUrl) {
+                                return CachedNetworkImage(
+                                  imageUrl: fallback,
+                                  fit: BoxFit.cover,
+                                  memCacheWidth: 1000,
+                                  alignment: const Alignment(0, -0.3),
+                                  fadeInDuration: const Duration(
+                                    milliseconds: 220,
+                                  ),
+                                  errorWidget: (_, _, _) =>
+                                      Container(color: AppTheme.surfaceHigh),
+                                );
+                              }
+                              return Container(color: AppTheme.surfaceHigh);
+                            },
+                          ),
                         )
                       else
                         Container(color: AppTheme.surfaceHigh),
@@ -182,11 +203,11 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
                               colors: [
-                                Color(0x9907090E),
-                                Color(0x2207090E),
-                                Color(0x6607090E),
-                                Color(0xEB07090E),
-                                AppTheme.background,
+                                Color(0x990A0F1A),
+                                Color(0x220A0F1A),
+                                Color(0x550A0F1A),
+                                Color(0xA60A0F1A),
+                                Colors.transparent,
                               ],
                               stops: [0.0, 0.18, 0.46, 0.82, 1.0],
                             ),
@@ -199,10 +220,10 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
                               colors: [
-                                Color(0x6607090E),
-                                Color(0x2007090E),
-                                Color(0xD607090E),
-                                AppTheme.background,
+                                Color(0x660A0F1A),
+                                Color(0x180A0F1A),
+                                Color(0x880A0F1A),
+                                Colors.transparent,
                               ],
                               stops: [0.0, 0.34, 0.76, 1.0],
                             ),
@@ -512,6 +533,8 @@ class _ItemDetailPageState extends ConsumerState<ItemDetailPage> {
                     ],
                   ),
                 ),
+              ),
+            ],
               ),
             ],
           );

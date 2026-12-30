@@ -4,19 +4,20 @@ import 'package:flutter/services.dart';
 class AppTheme {
   AppTheme._();
 
-  // Infuse 影院级深色配色体系
-  static const Color background = Color(0xFF07090E);
-  static const Color surface = Color(0xFF11141C);
-  static const Color surfaceHigh = Color(0xFF1A1F2B);
-  static const Color surfaceHighest = Color(0xFF232938);
+  // Apple TV / Infuse 风格深邃午夜蓝灰配色体系（拒绝死黑，配合动态毛玻璃氛围画布）
+  static const Color background = Color(0xFF0A0F1A);
+  static const Color surface = Color(0xFF131A29);
+  static const Color surfaceHigh = Color(0xFF1C2538);
+  static const Color surfaceHighest = Color(0xFF263148);
   static const Color primary = Color(0xFFFF7A2F);
   static const Color primarySoft = Color(0xFFFF9A5C);
   static const Color accentGold = Color(0xFFFBBF24);
-  static const Color textPrimary = Color(0xFFF5F7FA);
-  static const Color textSecondary = Color(0xFF8E95A5);
-  static const Color textTertiary = Color(0xFF646B7D);
-  static const Color border = Color(0x14FFFFFF);
-  static const Color borderStrong = Color(0x24FFFFFF);
+  static const Color textPrimary = Color(0xFFF7F8FB);
+  static const Color textSecondary = Color(0xFFA2ABBD);
+  static const Color textTertiary = Color(0xFF707A91);
+  static const Color border = Color(0x1CFFFFFF);
+  static const Color borderStrong = Color(0x30FFFFFF);
+  static const Color specular = Color(0x3AFFFFFF);
   static const Color danger = Color(0xFFEF4444);
   static const Color success = Color(0xFF22C55E);
 
@@ -24,6 +25,14 @@ class AppTheme {
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
     colors: [primary, primarySoft],
+  );
+
+  /// 物理玻璃顶部受光面极淡渐变
+  static const LinearGradient glassHighlightGradient = LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [Color(0x1CFFFFFF), Color(0x04FFFFFF), Colors.transparent],
+    stops: [0.0, 0.35, 1.0],
   );
 
   static const SystemUiOverlayStyle overlayStyle = SystemUiOverlayStyle(
@@ -58,8 +67,54 @@ class AppTheme {
       dividerColor: border,
       splashFactory: InkSparkle.splashFactory,
       visualDensity: VisualDensity.standard,
+      textTheme: const TextTheme(
+        displaySmall: TextStyle(
+          color: textPrimary,
+          fontSize: 30,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.7,
+          height: 1.12,
+        ),
+        headlineMedium: TextStyle(
+          color: textPrimary,
+          fontSize: 22,
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.45,
+          height: 1.18,
+        ),
+        titleLarge: TextStyle(
+          color: textPrimary,
+          fontSize: 19,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
+          height: 1.24,
+        ),
+        titleMedium: TextStyle(
+          color: textPrimary,
+          fontSize: 15.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.15,
+          height: 1.28,
+        ),
+        bodyMedium: TextStyle(
+          color: textPrimary,
+          fontSize: 14,
+          height: 1.45,
+        ),
+        bodySmall: TextStyle(
+          color: textSecondary,
+          fontSize: 12.5,
+          height: 1.38,
+        ),
+        labelMedium: TextStyle(
+          color: textSecondary,
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.2,
+        ),
+      ),
       appBarTheme: const AppBarTheme(
-        backgroundColor: background,
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         foregroundColor: textPrimary,
         elevation: 0,
@@ -213,5 +268,25 @@ class AppTheme {
         ),
       ),
     );
+  }
+}
+
+/// 全局影院级弹性滚动行为：统一 iOS / Infuse 顺滑回弹阻尼，消除生硬边界感。
+class CinemaScrollBehavior extends MaterialScrollBehavior {
+  const CinemaScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    // 仅统一弹性回弹阻尼，不全局强制 AlwaysScrollable，避免短列表与嵌套弹层误抢手势。
+    return const BouncingScrollPhysics();
+  }
+
+  @override
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) {
+    return child;
   }
 }

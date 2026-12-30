@@ -23,6 +23,7 @@ Future<void> showTrackActions(
 }) {
   return showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     backgroundColor: Colors.transparent,
     barrierColor: Colors.black.withValues(alpha: 0.62),
     builder: (_) => _TrackActionSheet(
@@ -86,9 +87,13 @@ class _TrackActionSheet extends ConsumerWidget {
     void close() => Navigator.of(context).pop();
 
     return _SheetShell(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 4, 14, 12),
             child: Row(
@@ -188,6 +193,7 @@ class _TrackActionSheet extends ConsumerWidget {
                       close();
                       showModalBottomSheet<void>(
                         context: hostContext,
+                        isScrollControlled: true,
                         backgroundColor: Colors.transparent,
                         barrierColor: Colors.black.withValues(alpha: 0.62),
                         builder: (_) => _PlaylistPickerSheet(track: track),
@@ -254,6 +260,7 @@ class _TrackActionSheet extends ConsumerWidget {
             ),
           ),
         ],
+        ),
       ),
     );
   }
@@ -357,11 +364,8 @@ class _SheetShell extends StatelessWidget {
                       borderRadius: BorderRadius.circular(99),
                     ),
                   ),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: child,
-                    ),
-                  ),
+                  // 内部子面板各自管理滚动，避免外层无界 SingleChildScrollView 引发嵌套滚动与手势抢占。
+                  Flexible(child: child),
                 ],
               ),
             ),
@@ -415,12 +419,16 @@ class _PlaylistPickerSheet extends ConsumerWidget {
     }
 
     return _SheetShell(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
             const Text(
               '加入歌单',
               style: TextStyle(
@@ -464,6 +472,7 @@ class _PlaylistPickerSheet extends ConsumerWidget {
             ),
             const SizedBox(height: 4),
           ],
+        ),
         ),
       ),
     );

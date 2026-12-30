@@ -1,8 +1,10 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
+import 'tv_focusable.dart';
 
 /// 通用毛玻璃容器（始终用 ClipRRect 包裹 BackdropFilter，防止模糊溢出）
 class GlassSurface extends StatelessWidget {
@@ -42,7 +44,14 @@ class GlassSurface extends StatelessWidget {
             borderRadius: borderRadius,
             border: Border.all(color: borderColor, width: borderWidth),
           ),
-          child: content,
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              gradient: AppTheme.glassHighlightGradient,
+              borderRadius: borderRadius,
+            ),
+            child: content,
+          ),
         ),
       ),
     );
@@ -79,60 +88,78 @@ class _GlassPillButtonState extends State<GlassPillButton> {
     final fgColor = highlight ? const Color(0xFF1C0C02) : Colors.white;
     final radius = BorderRadius.circular(999);
 
-    final content = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTap: widget.onPressed,
-      child: AnimatedScale(
-        scale: _pressed ? 0.96 : 1.0,
-        duration: const Duration(milliseconds: 110),
-        curve: Curves.easeOut,
-        child: Container(
-          height: 46,
-          padding: EdgeInsets.symmetric(horizontal: highlight ? 22 : 18),
-          decoration: BoxDecoration(
-            gradient: highlight ? AppTheme.brandGradient : null,
-            color: highlight ? null : const Color(0x66161A26),
-            borderRadius: radius,
-            border: Border.all(
-              color: highlight
-                  ? Colors.white.withValues(alpha: 0.42)
-                  : Colors.white.withValues(alpha: 0.2),
-              width: 0.8,
-            ),
-            boxShadow: highlight
-                ? [
-                    BoxShadow(
-                      color: AppTheme.primary.withValues(alpha: 0.36),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Row(
-            mainAxisSize: widget.expand ? MainAxisSize.max : MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(widget.icon, size: 20, color: fgColor),
-              const SizedBox(width: 6),
-              Text(
-                widget.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: fgColor,
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.1,
+    final content = TvFocusable(
+      onActivate: widget.onPressed,
+      autoScroll: false,
+      builder: (context, focused) {
+        final effectiveScale = _pressed ? 0.945 : (focused ? 1.06 : 1.0);
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) {
+            HapticFeedback.selectionClick();
+            setState(() => _pressed = true);
+          },
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          onTap: widget.onPressed,
+          child: AnimatedScale(
+            scale: effectiveScale,
+            duration: Duration(milliseconds: _pressed ? 90 : 220),
+            curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+            child: Container(
+              height: 46,
+              padding: EdgeInsets.symmetric(horizontal: highlight ? 22 : 18),
+              decoration: BoxDecoration(
+                gradient: highlight ? AppTheme.brandGradient : null,
+                color: highlight
+                    ? null
+                    : (focused
+                        ? const Color(0xA6202636)
+                        : const Color(0x66161A26)),
+                borderRadius: radius,
+                border: Border.all(
+                  color: focused
+                      ? (highlight ? Colors.white : AppTheme.primary)
+                      : (highlight
+                          ? Colors.white.withValues(alpha: 0.42)
+                          : Colors.white.withValues(alpha: 0.2)),
+                  width: focused ? 1.8 : 0.8,
                 ),
+                boxShadow: highlight || focused
+                    ? [
+                        BoxShadow(
+                          color: (focused ? AppTheme.primary : AppTheme.primary)
+                              .withValues(alpha: focused ? 0.48 : 0.36),
+                          blurRadius: focused ? 24 : 18,
+                          offset: const Offset(0, 6),
+                        ),
+                      ]
+                    : null,
               ),
-            ],
+              child: Row(
+                mainAxisSize:
+                    widget.expand ? MainAxisSize.max : MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(widget.icon, size: 20, color: fgColor),
+                  const SizedBox(width: 6),
+                  Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: fgColor,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
 
     if (highlight) return content;
@@ -168,38 +195,53 @@ class GlassIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(999);
-    final button = ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Material(
-          color: primary
-              ? AppTheme.primary.withValues(alpha: 0.92)
-              : const Color(0x7310131C),
-          shape: RoundedRectangleBorder(
+    final button = TvFocusable(
+      onActivate: onPressed,
+      autoScroll: false,
+      builder: (context, focused) {
+        return AnimatedScale(
+          scale: focused ? 1.08 : 1.0,
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          child: ClipRRect(
             borderRadius: radius,
-            side: BorderSide(
-              color: primary
-                  ? Colors.white.withValues(alpha: 0.35)
-                  : Colors.white.withValues(alpha: 0.16),
-              width: 0.8,
-            ),
-          ),
-          child: InkWell(
-            borderRadius: radius,
-            onTap: onPressed,
-            child: SizedBox(
-              width: size,
-              height: size,
-              child: Icon(
-                icon,
-                color: primary ? const Color(0xFF1C0C02) : iconColor,
-                size: size * 0.5,
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: Material(
+                color: primary
+                    ? AppTheme.primary.withValues(alpha: 0.92)
+                    : (focused
+                        ? const Color(0xB3202636)
+                        : const Color(0x7310131C)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: radius,
+                  side: BorderSide(
+                    color: focused
+                        ? AppTheme.primary
+                        : (primary
+                            ? Colors.white.withValues(alpha: 0.35)
+                            : Colors.white.withValues(alpha: 0.16)),
+                    width: focused ? 1.8 : 0.8,
+                  ),
+                ),
+                child: InkWell(
+                  borderRadius: radius,
+                  onTap: onPressed,
+                  child: SizedBox(
+                    width: size,
+                    height: size,
+                    child: Icon(
+                      icon,
+                      color: primary ? const Color(0xFF1C0C02) : iconColor,
+                      size: size * 0.5,
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
     if (tooltip != null && tooltip!.isNotEmpty) {
       return Tooltip(message: tooltip!, child: button);

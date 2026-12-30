@@ -147,22 +147,37 @@ class BookCacheManager {
       onProgress?.call(const BookOpenProgress(stage: BookOpenStage.downloading));
 
       var downloaded = false;
+      var authRefreshed = 0;
       Object? lastError;
-      for (var attempt = 0; attempt < 2 && !downloaded; attempt++) {
+      const maxAttempts = 4;
+      for (var attempt = 0; attempt < maxAttempts && !downloaded; attempt++) {
+        final resumeOffset =
+            tempFile.existsSync() ? tempFile.lengthSync() : 0;
         try {
           await _downloadToFile(
             grant: grant,
             entry: entry,
             target: tempFile,
+            resumeOffset: resumeOffset,
             onProgress: onProgress,
           );
           downloaded = true;
         } on _DownloadAuthException catch (e) {
           lastError = e;
-          if (attempt == 0) {
-            // 直链过期：刷新直链后重试一次
-            grant = await source.resolveDownload(entry);
-          }
+          if (authRefreshed >= 2) break;
+          authRefreshed++;
+          // 直链过期：刷新直链后重试（不丢弃已下载部分，交由服务端 206/200 决定续传或重下）
+          grant = await source.resolveDownload(entry);
+        } on _DownloadInterruptedException catch (e) {
+          lastError = e;
+          if (attempt == maxAttempts - 1) break;
+          AppLogger.w(
+            'BookCacheManager',
+            '下载中断，准备续传重试 (${attempt + 1}/$maxAttempts) '
+                'offset=${tempFile.existsSync() ? tempFile.lengthSync() : 0} '
+                'reason=${e.message}',
+          );
+          await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
         }
       }
       if (!downloaded) {
@@ -207,9 +222,9 @@ class BookCacheManager {
       if (message.contains('FormatException') ||
           message.contains('未能从') ||
           message.contains('HeaderException')) {
-        throw BookOpenException('解析失败：$e');
+        throw BookOpenException('解析失败：${sanitizeErrorMessage(e)}');
       }
-      throw BookOpenException('打开失败：$e');
+      throw BookOpenException('打开失败：${sanitizeErrorMessage(e)}');
     }
   }
 
@@ -217,10 +232,12 @@ class BookCacheManager {
     required CloudDownloadGrant grant,
     required EbookEntry entry,
     required File target,
+    int resumeOffset = 0,
     void Function(BookOpenProgress progress)? onProgress,
   }) async {
     final cancelToken = CancelToken();
     var currentUrl = grant.url;
+    var activeOffset = resumeOffset > 0 ? resumeOffset : 0;
     Response<ResponseBody>? response;
 
     // 手动处理 301/302/303/307/308 重定向，确保每一跳都携带原始请求头（如 User-Agent: pan.baidu.com）。
@@ -229,25 +246,30 @@ class BookCacheManager {
       AppLogger.d(
         'BookCacheManager',
         'hop=$hop GET ${reqUri?.host ?? ''}${reqUri?.path ?? ''} '
+            'offset=$activeOffset '
             'headers=${grant.headers.keys.toList()} '
             'ua=${grant.headers['User-Agent'] ?? grant.headers['user-agent'] ?? ''}',
       );
       try {
+        final headers = <String, dynamic>{
+          'Accept': '*/*',
+          ...grant.headers,
+        };
+        if (activeOffset > 0) {
+          headers[HttpHeaders.rangeHeader] = 'bytes=$activeOffset-';
+        }
         response = await _dio.get<ResponseBody>(
           currentUrl,
           options: Options(
             responseType: ResponseType.stream,
             followRedirects: false,
             validateStatus: (status) => status != null && status < 600,
-            headers: {
-              'Accept': '*/*',
-              ...grant.headers,
-            },
+            headers: headers,
           ),
           cancelToken: cancelToken,
         );
       } on DioException catch (e) {
-        throw BookOpenException('网络异常，无法下载电子书（${e.message ?? e.type.name}）');
+        throw _DownloadInterruptedException(sanitizeErrorMessage(e));
       }
 
       final status = response.statusCode ?? 0;
@@ -284,20 +306,41 @@ class BookCacheManager {
     }
 
     final status = response.statusCode ?? 0;
+    if (status == 416 && activeOffset > 0) {
+      // 若本地临时文件大小已与记录一致，直接视为完成；否则清理重下。
+      try {
+        await response.data?.stream.drain<void>();
+      } catch (_) {}
+      if (entry.size > 0 && activeOffset >= entry.size) {
+        onProgress?.call(
+          BookOpenProgress(
+            stage: BookOpenStage.downloading,
+            receivedBytes: activeOffset,
+            totalBytes: activeOffset,
+          ),
+        );
+        return;
+      }
+      try {
+        if (target.existsSync()) target.deleteSync();
+      } catch (_) {}
+      throw const _DownloadInterruptedException('续传位置失效，将重新下载');
+    }
     if (status == 401 || status == 403 || status == 400) {
       final detail = await _readErrorSnippet(response);
       final targetUri = response.realUri;
       final hostInfo =
           targetUri.host.isNotEmpty ? '${targetUri.host}${targetUri.path}' : '';
       final msg =
-          'HTTP $status${hostInfo.isNotEmpty ? ' ($hostInfo)' : ''}${detail.isNotEmpty ? '：$detail' : ''}';
+          'HTTP $status${hostInfo.isNotEmpty ? ' ($hostInfo)' : ''}${detail.isNotEmpty ? '：${sanitizeErrorMessage(detail)}' : ''}';
       AppLogger.w('BookCacheManager', '下载被拒绝: $msg');
-      throw _DownloadAuthException('下载被拒绝 $msg');
+      throw _DownloadAuthException('下载被拒绝（HTTP $status）');
     }
     if (status < 200 || status >= 300) {
       final detail = await _readErrorSnippet(response);
+      final cleanDetail = sanitizeErrorMessage(detail);
       throw BookOpenException(
-        '下载失败（HTTP $status${detail.isNotEmpty ? '：$detail' : ''}）',
+        '下载失败（HTTP $status${cleanDetail.isNotEmpty && cleanDetail != '请稍后重试' ? '：$cleanDetail' : ''}）',
       );
     }
     final body = response.data;
@@ -305,17 +348,30 @@ class BookCacheManager {
       throw const BookOpenException('下载失败：服务器返回空内容');
     }
 
+    final isPartial = activeOffset > 0 && status == 206;
+    if (activeOffset > 0 && !isPartial) {
+      // 服务端未响应 206（忽略 Range 返回了完整 200），重置起点从头覆盖写入。
+      activeOffset = 0;
+    }
+
     final headerLength = int.tryParse(
       response.headers.value(Headers.contentLengthHeader) ?? '',
     );
-    final total = (headerLength != null && headerLength > 0)
-        ? headerLength
-        : entry.size;
+    final rangeTotal =
+        parseContentRangeTotal(response.headers.value(HttpHeaders.contentRangeHeader));
+    final total = rangeTotal ??
+        (isPartial && headerLength != null && headerLength > 0
+            ? activeOffset + headerLength
+            : (headerLength != null && headerLength > 0
+                ? headerLength
+                : entry.size));
 
-    final sink = target.openWrite();
-    var received = 0;
+    final sink = target.openWrite(
+      mode: isPartial ? FileMode.append : FileMode.write,
+    );
+    var received = isPartial ? activeOffset : 0;
     var lastTick = DateTime.now().millisecondsSinceEpoch;
-    var lastBytes = 0;
+    var lastBytes = received;
     var speed = 0.0;
     try {
       await for (final chunk in body.stream) {
@@ -341,9 +397,12 @@ class BookCacheManager {
       await sink.close();
     } catch (e) {
       try {
+        await sink.flush();
+      } catch (_) {}
+      try {
         await sink.close();
       } catch (_) {}
-      throw BookOpenException('下载中断：$e');
+      throw _DownloadInterruptedException(sanitizeErrorMessage(e));
     }
 
     if (received <= 0) {
@@ -353,7 +412,7 @@ class BookCacheManager {
       BookOpenProgress(
         stage: BookOpenStage.downloading,
         receivedBytes: received,
-        totalBytes: received,
+        totalBytes: total > received ? total : received,
         bytesPerSecond: speed,
       ),
     );
@@ -415,17 +474,73 @@ class BookCacheManager {
     }
   }
 
-  String _friendlyError(Object? error) {
+  /// 从 `Content-Range: bytes 0-99/1024` 解析总字节数。
+  static int? parseContentRangeTotal(String? header) {
+    if (header == null || header.isEmpty) return null;
+    final slash = header.lastIndexOf('/');
+    if (slash < 0 || slash + 1 >= header.length) return null;
+    final raw = header.substring(slash + 1).trim();
+    if (raw == '*') return null;
+    final parsed = int.tryParse(raw);
+    return (parsed != null && parsed > 0) ? parsed : null;
+  }
+
+  /// 对展示给用户的错误信息脱敏并转为简洁中文，避免将完整直链/签名参数暴露到 UI。
+  static String sanitizeErrorMessage(Object? error) {
     if (error == null) return '请稍后重试';
     if (error is BookOpenException) return error.message;
-    return '$error';
+    if (error is _DownloadInterruptedException) return error.message;
+    if (error is _DownloadAuthException) return error.message;
+
+    final raw = error is DioException
+        ? '${error.message ?? ''} ${error.error ?? ''} ${error.type.name}'
+        : '$error';
+    final lower = raw.toLowerCase();
+
+    if (lower.contains('connection closed while receiving data') ||
+        lower.contains('connection closed before full header')) {
+      return '连接意外中断，请检查网络后重试';
+    }
+    if (lower.contains('connection reset')) {
+      return '连接被重置，请稍后重试';
+    }
+    if (lower.contains('timeout') || lower.contains('timed out')) {
+      return '网络超时，请检查网络后重试';
+    }
+    if (lower.contains('failed host lookup') ||
+        lower.contains('socketexception') ||
+        lower.contains('network is unreachable') ||
+        lower.contains('connection refused')) {
+      return '网络连接失败，请检查网络设置';
+    }
+
+    var cleaned = raw
+        .replaceAll(RegExp(r',?\s*uri\s*=\s*\S+', caseSensitive: false), '')
+        .replaceAll(RegExp(r'https?://\S+', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.length > 120) {
+      cleaned = '${cleaned.substring(0, 120)}…';
+    }
+    return cleaned.isEmpty ? '请稍后重试' : cleaned;
   }
+
+  String _friendlyError(Object? error) => sanitizeErrorMessage(error);
 }
 
 class _DownloadAuthException implements Exception {
   final String message;
 
   const _DownloadAuthException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+class _DownloadInterruptedException implements Exception {
+  final String message;
+
+  const _DownloadInterruptedException(this.message);
 
   @override
   String toString() => message;

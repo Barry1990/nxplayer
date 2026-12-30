@@ -189,6 +189,7 @@ class ServerListPage extends ConsumerWidget {
     final storage = ref.read(localStorageProvider);
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('媒体服务器'),
         actions: [

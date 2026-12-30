@@ -130,6 +130,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
     final scanning = library.scanning;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('音乐'),
         actions: [

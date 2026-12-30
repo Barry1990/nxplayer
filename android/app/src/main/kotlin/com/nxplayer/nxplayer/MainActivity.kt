@@ -1,5 +1,9 @@
 package com.nxplayer.nxplayer
 
+import android.app.UiModeManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.view.WindowManager
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -7,9 +11,25 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : AudioServiceActivity() {
     private val brightnessChannel = "com.nxplayer.nxplayer/screen_brightness"
+    private val deviceInfoChannel = "com.nxplayer.nxplayer/device_info"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, deviceInfoChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isTv" -> {
+                        val uiModeManager =
+                            getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+                        val isTvMode =
+                            uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+                        val hasLeanback =
+                            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                        result.success(isTvMode || hasLeanback)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, brightnessChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {

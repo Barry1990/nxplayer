@@ -6,10 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/device_form.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/media_item.dart';
 import '../../domain/models/server_config.dart';
 import '../app_providers.dart';
+import '../widgets/ambient_backdrop.dart';
 import '../widgets/glass_surface.dart';
 import '../widgets/horizontal_carousel.dart';
 import '../widgets/poster_card.dart';
@@ -58,10 +60,15 @@ class HomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final activeServer = ref.watch(activeServerProvider);
     final feedAsync = ref.watch(homeFeedProvider);
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final isMobile = screenWidth < 720;
+    final screenSize = MediaQuery.sizeOf(context);
+    final screenWidth = screenSize.width;
+    final formFactor = context.formFactor;
+    final isMobile = formFactor == DeviceFormFactor.mobilePortrait;
+    final isLandscapePhone = formFactor == DeviceFormFactor.mobileLandscape;
+    final isTv = formFactor == DeviceFormFactor.tv;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       body: activeServer == null
           ? OnboardingView(
               onAddSource: () => context.go('/servers'),
@@ -87,20 +94,25 @@ class HomePage extends ConsumerWidget {
                 }
 
                 final heroItems = _pickHeroItems(feed);
-                final hPad = isMobile ? 20.0 : 24.0;
-                final posterWidth = isMobile ? 122.0 : 152.0;
+                final hPad = isTv ? 48.0 : (isMobile ? 20.0 : 24.0);
+                final posterWidth = isTv
+                    ? 168.0
+                    : (isMobile ? 122.0 : (isLandscapePhone ? 126.0 : 152.0));
                 final posterHeight = posterWidth * 1.5 + 50;
-                final resumeWidth = isMobile
-                    ? (screenWidth * 0.72).clamp(232.0, 300.0)
-                    : 308.0;
+                final resumeWidth = isTv
+                    ? 336.0
+                    : (isMobile
+                        ? (screenWidth * 0.72).clamp(232.0, 300.0)
+                        : (isLandscapePhone ? 248.0 : 308.0));
                 final resumeHeight = resumeWidth * 9 / 16 + 56;
+                final bottomPad = isTv ? 64.0 : (isMobile ? 176.0 : 48.0);
 
                 return Stack(
                   children: [
                     RefreshIndicator(
                       color: AppTheme.primary,
                       backgroundColor: AppTheme.surfaceHigh,
-                      edgeOffset: 48,
+                      edgeOffset: isTv ? 86 : 48,
                       onRefresh: () async {
                         ref.invalidate(homeFeedProvider);
                         await ref.read(homeFeedProvider.future);
@@ -109,13 +121,13 @@ class HomePage extends ConsumerWidget {
                         physics: const AlwaysScrollableScrollPhysics(
                           parent: ClampingScrollPhysics(),
                         ),
-                        padding: const EdgeInsets.only(bottom: 116),
+                        padding: EdgeInsets.only(bottom: bottomPad),
                         children: [
                           if (heroItems.isNotEmpty)
                             _HeroBanner(
                               items: heroItems,
                               activeServer: activeServer,
-                              isMobile: isMobile,
+                              formFactor: formFactor,
                               onRefresh: () => ref.invalidate(homeFeedProvider),
                             )
                           else
@@ -289,66 +301,161 @@ class HomePage extends ConsumerWidget {
   }
 }
 
-class _HeroBanner extends StatefulWidget {
+class _HeroBanner extends ConsumerStatefulWidget {
   final List<MediaItem> items;
   final ServerConfig activeServer;
-  final bool isMobile;
+  final DeviceFormFactor formFactor;
   final VoidCallback onRefresh;
 
   const _HeroBanner({
     required this.items,
     required this.activeServer,
-    required this.isMobile,
+    required this.formFactor,
     required this.onRefresh,
   });
 
   @override
-  State<_HeroBanner> createState() => _HeroBannerState();
+  ConsumerState<_HeroBanner> createState() => _HeroBannerState();
 }
 
-class _HeroBannerState extends State<_HeroBanner> {
-  final PageController _pageController = PageController();
-  int _currentIndex = 0;
+class _HeroBannerState extends ConsumerState<_HeroBanner> {
+  late PageController _pageController;
+  int _currentPage = 0; // 在带首尾克隆页的虚拟列表中的下标
+  int _currentIndex = 0; // 真实业务下标 [0 .. len-1]
   Timer? _autoPlayTimer;
   bool _hovered = false;
+  bool _isResetting = false;
+
+  int get _itemCount => widget.items.length;
+  bool get _canLoop => _itemCount > 1;
+
+  /// 构建 Web 经典首尾克隆列表：[last, 0, 1, ..., last, 0]
+  /// 例如 4 张图会变为 6 个槽位，左右双向滑动都能无缝衔接。
+  List<MediaItem> get _displayItems {
+    if (!_canLoop) return widget.items;
+    return [
+      widget.items.last,
+      ...widget.items,
+      widget.items.first,
+    ];
+  }
+
+  int _realIndexForPage(int page) {
+    final len = _itemCount;
+    if (len <= 1) return 0;
+    if (page == 0) return len - 1;
+    if (page == len + 1) return 0;
+    return (page - 1).clamp(0, len - 1);
+  }
+
+  void _syncAmbientBackdrop() {
+    if (!mounted || widget.items.isEmpty) return;
+    final safeIdx = _currentIndex.clamp(0, widget.items.length - 1);
+    final item = widget.items[safeIdx];
+    final url = item.backdropUrl ?? item.posterUrl;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(ambientBackdropUrlProvider.notifier).setUrl(url);
+    });
+  }
 
   @override
   void initState() {
     super.initState();
+    _currentPage = _canLoop ? 1 : 0;
+    _pageController = PageController(initialPage: _currentPage);
+    _syncAmbientBackdrop();
     _startAutoPlay();
   }
 
   @override
   void didUpdateWidget(covariant _HeroBanner oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.items.length != widget.items.length) {
+    if (oldWidget.items.length != widget.items.length ||
+        (widget.items.isNotEmpty &&
+            oldWidget.items.isNotEmpty &&
+            widget.items.first.id != oldWidget.items.first.id)) {
       _currentIndex = 0;
+      _currentPage = _canLoop ? 1 : 0;
+      if (_pageController.hasClients) {
+        _isResetting = true;
+        _pageController.jumpToPage(_currentPage);
+        _isResetting = false;
+      }
+      _syncAmbientBackdrop();
       _startAutoPlay();
     }
   }
 
   void _startAutoPlay() {
     _autoPlayTimer?.cancel();
-    if (widget.items.length <= 1) return;
+    if (!_canLoop) return;
     _autoPlayTimer = Timer.periodic(const Duration(seconds: 7), (_) {
       if (!mounted || _hovered || !_pageController.hasClients) return;
-      final next = (_currentIndex + 1) % widget.items.length;
-      _pageController.animateToPage(
-        next,
+      // 始终向前滑入下一页；最后一张滑到末尾克隆的第一张，视觉完全连续
+      _pageController.nextPage(
         duration: const Duration(milliseconds: 620),
         curve: Curves.easeInOutCubic,
       );
     });
   }
 
-  void _jumpTo(int index) {
-    if (!_pageController.hasClients) return;
-    final wrapped = (index + widget.items.length) % widget.items.length;
+  void _stepPage(int delta) {
+    if (!_pageController.hasClients || !_canLoop) return;
     _pageController.animateToPage(
-      wrapped,
+      _currentPage + delta,
       duration: const Duration(milliseconds: 460),
       curve: Curves.easeOutCubic,
     );
+  }
+
+  void _jumpTo(int targetIndex) {
+    if (!_pageController.hasClients || !_canLoop) return;
+    final len = _itemCount;
+    final target = ((targetIndex % len) + len) % len;
+    if (target == _currentIndex) return;
+    // 最后一张点第一张：直接滑向末尾克隆页（len + 1），停稳后再静默归位到 1
+    if (_currentIndex == len - 1 && target == 0) {
+      _pageController.animateToPage(
+        len + 1,
+        duration: const Duration(milliseconds: 460),
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+    // 第一张点最后一张：直接滑向开头克隆页（0），停稳后再静默归位到 len
+    if (_currentIndex == 0 && target == len - 1) {
+      _pageController.animateToPage(
+        0,
+        duration: const Duration(milliseconds: 460),
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+    _pageController.animateToPage(
+      target + 1,
+      duration: const Duration(milliseconds: 460),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  /// 在滚动完全停稳时，若停在克隆哨兵页（0 或 len+1），无动画静默跳回对应的真实页。
+  void _handleScrollEnd() {
+    if (!_canLoop || _isResetting || !_pageController.hasClients) return;
+    final page = _pageController.page?.round();
+    if (page == null) return;
+    final len = _itemCount;
+    int? resetTarget;
+    if (page == 0) {
+      resetTarget = len;
+    } else if (page == len + 1) {
+      resetTarget = 1;
+    }
+    if (resetTarget == null) return;
+    _isResetting = true;
+    _currentPage = resetTarget;
+    _pageController.jumpToPage(resetTarget);
+    _isResetting = false;
   }
 
   @override
@@ -360,12 +467,23 @@ class _HeroBannerState extends State<_HeroBanner> {
 
   @override
   Widget build(BuildContext context) {
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final isMobile = widget.isMobile;
-    final heroHeight = isMobile
-        ? (screenWidth * 1.22).clamp(436.0, 528.0)
-        : (screenWidth >= 960 ? 500.0 : 380.0);
-    final hPad = isMobile ? 16.0 : 24.0;
+    final size = MediaQuery.sizeOf(context);
+    final screenWidth = size.width;
+    final screenHeight = size.height;
+    final formFactor = widget.formFactor;
+    final isMobile = formFactor == DeviceFormFactor.mobilePortrait;
+    final isLandscapePhone = formFactor == DeviceFormFactor.mobileLandscape;
+    final isTv = formFactor == DeviceFormFactor.tv;
+    final heroHeight = switch (formFactor) {
+      DeviceFormFactor.mobilePortrait =>
+        (screenWidth * 1.22).clamp(436.0, 528.0),
+      DeviceFormFactor.mobileLandscape =>
+        (screenHeight * 0.66).clamp(232.0, 310.0),
+      DeviceFormFactor.tv => (screenHeight * 0.72).clamp(420.0, 620.0),
+      DeviceFormFactor.tabletDesktop => screenWidth >= 960 ? 500.0 : 380.0,
+    };
+    final hPad = isTv ? 48.0 : (isMobile ? 16.0 : 24.0);
+    final displayItems = _displayItems;
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -375,80 +493,101 @@ class _HeroBannerState extends State<_HeroBanner> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            PageView.builder(
-              controller: _pageController,
-              itemCount: widget.items.length,
-              onPageChanged: (idx) {
-                setState(() => _currentIndex = idx);
-                _startAutoPlay();
+            NotificationListener<ScrollEndNotification>(
+              onNotification: (_) {
+                _handleScrollEnd();
+                return false;
               },
-              itemBuilder: (context, index) {
-                return _HeroSlide(
-                  item: widget.items[index],
-                  isActive: index == _currentIndex,
-                  isMobile: isMobile,
-                );
-              },
+              child: PageView.builder(
+                controller: _pageController,
+                allowImplicitScrolling: true,
+                itemCount: displayItems.length,
+                onPageChanged: (page) {
+                  if (_isResetting) return;
+                  final realIndex = _realIndexForPage(page);
+                  final indexChanged = realIndex != _currentIndex;
+                  setState(() {
+                    _currentPage = page;
+                    _currentIndex = realIndex;
+                  });
+                  if (indexChanged) {
+                    _syncAmbientBackdrop();
+                  }
+                  _startAutoPlay();
+                },
+                itemBuilder: (context, page) {
+                  final item = displayItems[page];
+                  return _HeroSlide(
+                    key: ValueKey<String>('hero_slot_${page}_${item.id}'),
+                    item: item,
+                    formFactor: formFactor,
+                  );
+                },
+              ),
             ),
-            // 顶部悬浮操作条
+            // 顶部悬浮操作条（TV 模式下让位给顶部居中悬浮导航胶囊）
             Positioned(
-              top: isMobile ? 8 : 14,
+              top: isTv ? 26 : (isMobile ? 8 : (isLandscapePhone ? 6 : 14)),
               left: hPad,
               right: hPad,
               child: SafeArea(
                 bottom: false,
                 child: Row(
                   children: [
-                    Flexible(
-                      child: GlassSurface(
-                        borderRadius: BorderRadius.circular(999),
-                        blur: 16,
-                        color: const Color(0x590A0C12),
-                        borderColor: Colors.white.withValues(alpha: 0.1),
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isMobile ? 10 : 12,
-                          vertical: 6,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 6.5,
-                              height: 6.5,
-                              decoration: const BoxDecoration(
-                                color: AppTheme.success,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 7),
-                            Flexible(
-                              child: Text(
-                                widget.activeServer.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: isMobile ? 12 : 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
+                    if (isTv)
+                      const Spacer()
+                    else ...[
+                      Flexible(
+                        child: GlassSurface(
+                          borderRadius: BorderRadius.circular(999),
+                          blur: 16,
+                          color: const Color(0x590A0C12),
+                          borderColor: Colors.white.withValues(alpha: 0.1),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isMobile ? 10 : 12,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 6.5,
+                                height: 6.5,
+                                decoration: const BoxDecoration(
+                                  color: AppTheme.success,
+                                  shape: BoxShape.circle,
                                 ),
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 7),
+                              Flexible(
+                                child: Text(
+                                  widget.activeServer.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: isMobile ? 12 : 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
+                      const SizedBox(width: 8),
+                    ],
                     GlassIconButton(
                       icon: Icons.search_rounded,
                       tooltip: '搜索媒体库',
-                      size: isMobile ? 36 : 38,
+                      size: isTv ? 42 : (isMobile ? 36 : 38),
                       onPressed: () => context.push('/search'),
                     ),
                     const SizedBox(width: 8),
                     GlassIconButton(
                       icon: Icons.refresh_rounded,
                       tooltip: '刷新首页',
-                      size: isMobile ? 36 : 38,
+                      size: isTv ? 42 : (isMobile ? 36 : 38),
                       onPressed: widget.onRefresh,
                     ),
                   ],
@@ -465,7 +604,7 @@ class _HeroBannerState extends State<_HeroBanner> {
                   child: GlassIconButton(
                     icon: Icons.chevron_left_rounded,
                     size: 44,
-                    onPressed: () => _jumpTo(_currentIndex - 1),
+                    onPressed: () => _stepPage(-1),
                   ),
                 ),
               ),
@@ -477,7 +616,7 @@ class _HeroBannerState extends State<_HeroBanner> {
                   child: GlassIconButton(
                     icon: Icons.chevron_right_rounded,
                     size: 44,
-                    onPressed: () => _jumpTo(_currentIndex + 1),
+                    onPressed: () => _stepPage(1),
                   ),
                 ),
               ),
@@ -528,30 +667,43 @@ class _HeroBannerState extends State<_HeroBanner> {
 
 class _HeroSlide extends StatelessWidget {
   final MediaItem item;
-  final bool isActive;
-  final bool isMobile;
+  final DeviceFormFactor formFactor;
 
   const _HeroSlide({
+    super.key,
     required this.item,
-    required this.isActive,
-    required this.isMobile,
+    required this.formFactor,
   });
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = formFactor == DeviceFormFactor.mobilePortrait;
+    final isLandscapePhone = formFactor == DeviceFormFactor.mobileLandscape;
+    final isTv = formFactor == DeviceFormFactor.tv;
     final bgUrl = item.backdropUrl ?? item.posterUrl;
     final canPlayDirect = item.type.isPlayable;
     final allBadges = item.techInfo?.badges ?? const <String>[];
-    final techBadges = allBadges.take(isMobile ? 3 : 4).toList(growable: false);
+    final techBadges = allBadges
+        .take(isMobile || isLandscapePhone ? 3 : 4)
+        .toList(growable: false);
 
     return Stack(
       fit: StackFit.expand,
       children: [
-        // 柔和呼吸缩放背景
-        AnimatedScale(
-          scale: isActive ? 1.035 : 1.0,
-          duration: const Duration(seconds: 7),
-          curve: Curves.easeOut,
+        // 底部 ShaderMask 无缝羽化融入全局动态毛玻璃画布；
+        // 首尾克隆页与真实页保持 100% 像素一致，确保静默归位时零闪烁零缩放跳变。
+        ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) => const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.white,
+              Colors.white,
+              Colors.transparent,
+            ],
+            stops: [0.0, 0.56, 1.0],
+          ).createShader(bounds),
           child: bgUrl != null && bgUrl.isNotEmpty
               ? CachedNetworkImage(
                   imageUrl: bgUrl,
@@ -560,8 +712,10 @@ class _HeroSlide extends StatelessWidget {
                   alignment: isMobile
                       ? const Alignment(0, -0.35)
                       : const Alignment(0, -0.2),
-                  fadeInDuration: const Duration(milliseconds: 260),
-                  placeholder: (_, _) => Container(color: AppTheme.surfaceHigh),
+                  useOldImageOnUrlChange: true,
+                  fadeInDuration: Duration.zero,
+                  fadeOutDuration: Duration.zero,
+                  placeholder: (_, _) => const _HeroAmbientFallback(),
                   errorWidget: (_, _, _) {
                     final poster = item.posterUrl;
                     if (poster != null &&
@@ -572,31 +726,32 @@ class _HeroSlide extends StatelessWidget {
                         fit: BoxFit.cover,
                         memCacheWidth: isMobile ? 720 : 1000,
                         alignment: const Alignment(0, -0.3),
-                        fadeInDuration: const Duration(milliseconds: 220),
-                        errorWidget: (_, _, _) =>
-                            Container(color: AppTheme.surfaceHigh),
+                        useOldImageOnUrlChange: true,
+                        fadeInDuration: Duration.zero,
+                        fadeOutDuration: Duration.zero,
+                        errorWidget: (_, _, _) => const _HeroAmbientFallback(),
                       );
                     }
-                    return Container(color: AppTheme.surfaceHigh);
+                    return const _HeroAmbientFallback();
                   },
                 )
-              : Container(color: AppTheme.surfaceHigh),
+              : const _HeroAmbientFallback(),
         ),
         if (isMobile)
-          // 移动端：顶部压暗 + 底部多段影院渐隐
+          // 移动端：浅色海报下保留柔和压暗层确保白字高对比度，底部彻底透明融合
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Color(0x9907090E),
-                  Color(0x2207090E),
-                  Color(0x5507090E),
-                  Color(0xE607090E),
-                  AppTheme.background,
+                  Color(0x7A0A0F1A),
+                  Color(0x140A0F1A),
+                  Color(0x7A0A0F1A),
+                  Color(0x9E0A0F1A),
+                  Colors.transparent,
                 ],
-                stops: [0.0, 0.16, 0.46, 0.8, 1.0],
+                stops: [0.0, 0.2, 0.56, 0.78, 1.0],
               ),
             ),
           )
@@ -607,12 +762,12 @@ class _HeroSlide extends StatelessWidget {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Color(0x6607090E),
-                  Color(0x1807090E),
-                  Color(0xB807090E),
-                  AppTheme.background,
+                  Color(0x5E0A0F1A),
+                  Color(0x120A0F1A),
+                  Color(0x780A0F1A),
+                  Colors.transparent,
                 ],
-                stops: [0.0, 0.34, 0.74, 1.0],
+                stops: [0.0, 0.36, 0.74, 1.0],
               ),
             ),
           ),
@@ -622,21 +777,21 @@ class _HeroSlide extends StatelessWidget {
                 begin: Alignment.centerLeft,
                 end: Alignment.centerRight,
                 colors: [
-                  Color(0xE007090E),
-                  Color(0x7707090E),
+                  Color(0xC20A0F1A),
+                  Color(0x660A0F1A),
                   Colors.transparent,
                 ],
-                stops: [0.0, 0.42, 0.82],
+                stops: [0.0, 0.44, 0.82],
               ),
             ),
           ),
         ],
         Positioned(
-          left: isMobile ? 20 : 28,
-          right: isMobile ? 20 : 28,
-          bottom: isMobile ? 28 : 30,
+          left: isTv ? 48 : (isMobile ? 20 : 28),
+          right: isTv ? 48 : (isMobile ? 20 : 28),
+          bottom: isLandscapePhone ? 24 : (isMobile ? 28 : 34),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 660),
+            constraints: BoxConstraints(maxWidth: isTv ? 720 : 660),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
@@ -644,11 +799,17 @@ class _HeroSlide extends StatelessWidget {
                 // 优先渲染 Emby 透明 Logo PNG
                 if (item.logoUrl != null && item.logoUrl!.isNotEmpty)
                   Padding(
-                    padding: EdgeInsets.only(bottom: isMobile ? 8 : 12),
+                    padding: EdgeInsets.only(
+                      bottom: isLandscapePhone ? 6 : (isMobile ? 8 : 12),
+                    ),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
-                        maxHeight: isMobile ? 54 : 88,
-                        maxWidth: isMobile ? 220 : 360,
+                        maxHeight: isTv
+                            ? 104
+                            : (isLandscapePhone ? 44 : (isMobile ? 54 : 88)),
+                        maxWidth: isTv
+                            ? 420
+                            : (isLandscapePhone ? 190 : (isMobile ? 220 : 360)),
                       ),
                       child: CachedNetworkImage(
                         imageUrl: item.logoUrl!,
@@ -657,17 +818,19 @@ class _HeroSlide extends StatelessWidget {
                         memCacheWidth: 640,
                         errorWidget: (_, _, _) => _HeroTitleText(
                           text: item.displayTitle,
-                          isMobile: isMobile,
+                          isMobile: isMobile || isLandscapePhone,
                         ),
                       ),
                     ),
                   )
                 else
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
+                    padding: EdgeInsets.only(
+                      bottom: isLandscapePhone ? 6 : 10,
+                    ),
                     child: _HeroTitleText(
                       text: item.displayTitle,
-                      isMobile: isMobile,
+                      isMobile: isMobile || isLandscapePhone,
                     ),
                   ),
                 // 精炼元信息行 + 技术规格徽章
@@ -700,17 +863,33 @@ class _HeroSlide extends StatelessWidget {
                     if (item.productionYear != null)
                       _MetaDotText(
                         '${item.productionYear}',
-                        isFirst: item.communityRating == null,
+                        isFirst: item.communityRating == null ||
+                            item.communityRating! <= 0,
                       ),
                     if (item.duration != null)
-                      _MetaDotText(formatRuntimeMinutes(item.duration)),
-                    if (!isMobile && item.genres.isNotEmpty)
-                      _MetaDotText(item.genres.take(2).join(' / ')),
+                      _MetaDotText(
+                        formatRuntimeMinutes(item.duration),
+                        isFirst: (item.communityRating == null ||
+                                item.communityRating! <= 0) &&
+                            item.productionYear == null,
+                      ),
+                    if (!isMobile && !isLandscapePhone && item.genres.isNotEmpty)
+                      _MetaDotText(
+                        item.genres.take(2).join(' / '),
+                        isFirst: (item.communityRating == null ||
+                                item.communityRating! <= 0) &&
+                            item.productionYear == null &&
+                            item.duration == null,
+                      ),
                     for (final badge in techBadges)
-                      _TechSpecBadge(badge, compact: isMobile),
+                      _TechSpecBadge(
+                        badge,
+                        compact: isMobile || isLandscapePhone,
+                      ),
                   ],
                 ),
-                if (item.overview != null &&
+                if (!isLandscapePhone &&
+                    item.overview != null &&
                     item.overview!.trim().isNotEmpty) ...[
                   SizedBox(height: isMobile ? 8 : 12),
                   ConstrainedBox(
@@ -720,14 +899,14 @@ class _HeroSlide extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: isMobile ? 13 : 14,
+                        fontSize: isTv ? 15 : (isMobile ? 13 : 14),
                         height: 1.5,
-                        color: Colors.white.withValues(alpha: 0.76),
+                        color: Colors.white.withValues(alpha: 0.78),
                       ),
                     ),
                   ),
                 ],
-                SizedBox(height: isMobile ? 14 : 20),
+                SizedBox(height: isLandscapePhone ? 12 : (isMobile ? 14 : 20)),
                 if (isMobile)
                   Row(
                     children: [
@@ -790,6 +969,28 @@ class _HeroSlide extends StatelessWidget {
     } else {
       context.push('/item/${item.id}');
     }
+  }
+}
+
+class _HeroAmbientFallback extends StatelessWidget {
+  const _HeroAmbientFallback();
+
+  @override
+  Widget build(BuildContext context) {
+    return const DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: RadialGradient(
+          center: Alignment(0.35, -0.35),
+          radius: 1.15,
+          colors: [
+            Color(0x36FF7A2F),
+            Color(0xFF141925),
+            AppTheme.background,
+          ],
+          stops: [0.0, 0.52, 1.0],
+        ),
+      ),
+    );
   }
 }
 

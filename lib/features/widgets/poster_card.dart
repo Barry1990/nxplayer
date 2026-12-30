@@ -1,9 +1,11 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/media_item.dart';
+import 'tv_focusable.dart';
 
 class PosterCard extends StatefulWidget {
   final MediaItem item;
@@ -39,46 +41,62 @@ class _PosterCardState extends State<PosterCard> {
       child: Semantics(
         button: true,
         label: item.name,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (_) => setState(() => _pressed = true),
-            onTapUp: (_) => setState(() => _pressed = false),
-            onTapCancel: () => setState(() => _pressed = false),
-            onTap: widget.onTap,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Flexible(
-                  child: AnimatedScale(
-                    scale: scale,
-                    duration: const Duration(milliseconds: 160),
-                    curve: Curves.easeOutCubic,
-                    child: AspectRatio(
-                      aspectRatio: 2 / 3,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(13),
-                          border: Border.all(
-                            color: _hovered
-                                ? AppTheme.primary.withValues(alpha: 0.85)
-                                : Colors.white.withValues(alpha: 0.08),
-                            width: _hovered ? 1.4 : 0.8,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: _hovered ? 0.55 : 0.32,
+        child: TvFocusable(
+          onActivate: widget.onTap,
+          builder: (context, focused) {
+            final active = _hovered || focused;
+            final effectiveScale = focused ? 1.06 : scale;
+            return MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() => _hovered = false),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (_) => setState(() => _pressed = true),
+                onTapUp: (_) => setState(() => _pressed = false),
+                onTapCancel: () => setState(() => _pressed = false),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  widget.onTap();
+                },
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Flexible(
+                      child: AnimatedScale(
+                        scale: effectiveScale,
+                        duration: Duration(milliseconds: _pressed ? 90 : 220),
+                        curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+                        child: AspectRatio(
+                          aspectRatio: 2 / 3,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(13),
+                              border: Border.all(
+                                color: active
+                                    ? AppTheme.primary
+                                        .withValues(alpha: focused ? 0.98 : 0.85)
+                                    : Colors.white.withValues(alpha: 0.08),
+                                width: focused ? 2.2 : (active ? 1.4 : 0.8),
                               ),
-                              blurRadius: _hovered ? 18 : 10,
-                              offset: Offset(0, _hovered ? 8 : 4),
+                              boxShadow: [
+                                if (focused)
+                                  BoxShadow(
+                                    color: AppTheme.primary
+                                        .withValues(alpha: 0.34),
+                                    blurRadius: 22,
+                                    spreadRadius: 1,
+                                  ),
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                    alpha: active ? 0.58 : 0.32,
+                                  ),
+                                  blurRadius: active ? 18 : 10,
+                                  offset: Offset(0, active ? 8 : 4),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(12),
                           child: Stack(
@@ -100,9 +118,9 @@ class _PosterCardState extends State<PosterCard> {
                                   ),
                                 ),
                               ),
-                              // 桌面端悬停播放蒙层
+                              // 桌面端悬停 / TV 聚焦播放蒙层
                               AnimatedOpacity(
-                                opacity: _hovered ? 1.0 : 0.0,
+                                opacity: active ? 1.0 : 0.0,
                                 duration: const Duration(milliseconds: 180),
                                 child: DecoratedBox(
                                   decoration: BoxDecoration(
@@ -192,7 +210,7 @@ class _PosterCardState extends State<PosterCard> {
                     height: 1.25,
                     fontWeight: FontWeight.w600,
                     letterSpacing: -0.1,
-                    color: _hovered ? Colors.white : AppTheme.textPrimary,
+                    color: active ? Colors.white : AppTheme.textPrimary,
                   ),
                 ),
                 if (subtitle != null && subtitle.isNotEmpty)
@@ -209,9 +227,11 @@ class _PosterCardState extends State<PosterCard> {
                       ),
                     ),
                   ),
-              ],
-            ),
-          ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -303,46 +323,62 @@ class _ResumeCardState extends State<ResumeCard> {
       child: Semantics(
         button: true,
         label: item.displayTitle,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (_) => setState(() => _pressed = true),
-            onTapUp: (_) => setState(() => _pressed = false),
-            onTapCancel: () => setState(() => _pressed = false),
-            onTap: widget.onTap,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Flexible(
-                  child: AnimatedScale(
-                    scale: scale,
-                    duration: const Duration(milliseconds: 160),
-                    curve: Curves.easeOutCubic,
-                    child: AspectRatio(
-                      aspectRatio: 16 / 9,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: _hovered
-                                ? AppTheme.primary.withValues(alpha: 0.85)
-                                : Colors.white.withValues(alpha: 0.08),
-                            width: _hovered ? 1.4 : 0.8,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: _hovered ? 0.55 : 0.34,
+        child: TvFocusable(
+          onActivate: widget.onTap,
+          builder: (context, focused) {
+            final active = _hovered || focused;
+            final effectiveScale = focused ? 1.045 : scale;
+            return MouseRegion(
+              cursor: SystemMouseCursors.click,
+              onEnter: (_) => setState(() => _hovered = true),
+              onExit: (_) => setState(() => _hovered = false),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (_) => setState(() => _pressed = true),
+                onTapUp: (_) => setState(() => _pressed = false),
+                onTapCancel: () => setState(() => _pressed = false),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  widget.onTap();
+                },
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Flexible(
+                      child: AnimatedScale(
+                        scale: effectiveScale,
+                        duration: Duration(milliseconds: _pressed ? 90 : 220),
+                        curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+                        child: AspectRatio(
+                          aspectRatio: 16 / 9,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: active
+                                    ? AppTheme.primary
+                                        .withValues(alpha: focused ? 0.98 : 0.85)
+                                    : Colors.white.withValues(alpha: 0.08),
+                                width: focused ? 2.2 : (active ? 1.4 : 0.8),
                               ),
-                              blurRadius: _hovered ? 20 : 12,
-                              offset: const Offset(0, 6),
+                              boxShadow: [
+                                if (focused)
+                                  BoxShadow(
+                                    color: AppTheme.primary
+                                        .withValues(alpha: 0.34),
+                                    blurRadius: 24,
+                                    spreadRadius: 1,
+                                  ),
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                    alpha: active ? 0.58 : 0.34,
+                                  ),
+                                  blurRadius: active ? 20 : 12,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(15),
                           child: Stack(
@@ -400,7 +436,7 @@ class _ResumeCardState extends State<ResumeCard> {
                                   width: 34,
                                   height: 34,
                                   decoration: BoxDecoration(
-                                    color: _hovered
+                                    color: active
                                         ? AppTheme.primary
                                         : Colors.black.withValues(alpha: 0.55),
                                     shape: BoxShape.circle,
@@ -413,7 +449,7 @@ class _ResumeCardState extends State<ResumeCard> {
                                   ),
                                   child: Icon(
                                     Icons.play_arrow_rounded,
-                                    color: _hovered
+                                    color: active
                                         ? const Color(0xFF1A0900)
                                         : Colors.white,
                                     size: 21,
@@ -450,11 +486,11 @@ class _ResumeCardState extends State<ResumeCard> {
                   item.displayTitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13.5,
                     height: 1.25,
                     fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary,
+                    color: active ? Colors.white : AppTheme.textPrimary,
                   ),
                 ),
                 if (item.type == MediaType.episode)
@@ -471,9 +507,11 @@ class _ResumeCardState extends State<ResumeCard> {
                       ),
                     ),
                   ),
-              ],
-            ),
-          ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -494,12 +532,23 @@ class _PosterImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (url == null || url!.isEmpty) {
-      return Container(
-        color: AppTheme.surfaceHigh,
-        child: Icon(
-          isBackdrop ? Icons.movie_outlined : Icons.image_outlined,
-          color: AppTheme.textTertiary,
-          size: 28,
+      return DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF1A202E),
+              Color(0xFF10131C),
+            ],
+          ),
+        ),
+        child: Center(
+          child: Icon(
+            isBackdrop ? Icons.movie_outlined : Icons.local_movies_outlined,
+            color: AppTheme.textTertiary.withValues(alpha: 0.5),
+            size: 26,
+          ),
         ),
       );
     }

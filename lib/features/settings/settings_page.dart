@@ -40,6 +40,7 @@ class SettingsPage extends ConsumerWidget {
     final palette = ReaderThemePalette.byIndex(readerSettings.textThemeIndex);
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('设置')),
       body: Center(
         child: ConstrainedBox(

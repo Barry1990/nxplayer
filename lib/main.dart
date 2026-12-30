@@ -11,6 +11,7 @@ import 'core/storage/local_index_store.dart';
 import 'core/storage/local_storage.dart';
 import 'core/storage/secure_secrets_store.dart';
 import 'core/theme/app_theme.dart';
+import 'core/theme/device_form.dart';
 import 'core/utils/app_logger.dart';
 import 'data/ebooks/book_cache_manager.dart';
 import 'data/music/music_audio_handler.dart';
@@ -40,6 +41,7 @@ Future<void> main() async {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       SystemChrome.setSystemUIOverlayStyle(AppTheme.overlayStyle);
       MediaKit.ensureInitialized();
+      await DeviceForm.init();
       await BookCacheManager.ensureInitialized();
       await MusicCatalogStore.ensureInitialized();
       MusicAudioHandler? audioHandler;
@@ -91,6 +93,7 @@ class NxPlayerApp extends ConsumerWidget {
       title: 'nxplayer',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.dark(),
+      scrollBehavior: const CinemaScrollBehavior(),
       routerConfig: router,
     );
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -154,33 +155,46 @@ class MusicMiniPlayer extends ConsumerWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
       child: GestureDetector(
         onTap: open,
-        child: Container(
+        child: DecoratedBox(
           decoration: BoxDecoration(
-            color: const Color(0xF21A1F2B),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: AppTheme.borderStrong, width: 0.8),
+            borderRadius: BorderRadius.circular(20),
             boxShadow: [
               BoxShadow(
-                color: Colors.black.withValues(alpha: 0.35),
-                blurRadius: 18,
-                offset: const Offset(0, 6),
+                color: Colors.black.withValues(alpha: 0.48),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
               ),
             ],
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _MiniProgressLine(
-                  position: playback.position,
-                  duration: playback.duration > Duration.zero
-                      ? playback.duration
-                      : (track.duration ?? Duration.zero),
+            borderRadius: BorderRadius.circular(20),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: const Color(0xCC121620),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.14),
+                    width: 0.8,
+                  ),
                 ),
+                foregroundDecoration: BoxDecoration(
+                  gradient: AppTheme.glassHighlightGradient,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _MiniProgressLine(
+                      position: playback.position,
+                      duration: playback.duration > Duration.zero
+                          ? playback.duration
+                          : (track.duration ?? Duration.zero),
+                    ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(10, 7, 4, 7),
                   child: Row(
@@ -248,7 +262,9 @@ class MusicMiniPlayer extends ConsumerWidget {
                     ],
                   ),
                 ),
-              ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),

@@ -11,6 +11,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/utils/app_logger.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/screen_brightness.dart';
 import '../../data/player_mpv/mpv_player_engine.dart';
@@ -36,6 +37,33 @@ enum _VideoAspectMode {
     final values = _VideoAspectMode.values;
     return values[(index + 1) % values.length];
   }
+}
+
+/// 判断播放器引擎抛出的 error 日志是否属于非致命瞬时网络警告。
+/// 仅在媒体已成功起播（已有时长或正在播放）时忽略底层 TCP/HTTP 瞬断，避免误弹「无法播放」。
+@visibleForTesting
+bool isNonFatalPlaybackError(
+  String raw, {
+  required bool hasPlaybackStarted,
+}) {
+  final lower = raw.toLowerCase();
+  if (lower.contains('failed to open') ||
+      lower.contains('failed to recognize file format') ||
+      lower.contains('loading failed') ||
+      lower.contains('error loading file') ||
+      lower.contains('no video or audio streams') ||
+      lower.contains('invalid data found')) {
+    return false;
+  }
+  if (!hasPlaybackStarted) return false;
+  return lower.contains('ffurl_read returned') ||
+      lower.contains('ffurl_seek') ||
+      lower.contains('0xffffff99') ||
+      lower.contains('0xffffff98') ||
+      lower.contains('connection reset') ||
+      lower.contains('connection aborted') ||
+      lower.contains('broken pipe') ||
+      lower.contains('end of file');
 }
 
 class PlayerPage extends ConsumerStatefulWidget {
@@ -200,9 +228,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         if (mounted) setState(() => _activeSubtitleTrack = track);
       }),
       _engine.errorStream.listen((msg) {
-        if (msg.isNotEmpty && mounted) {
-          setState(() => _error = '播放错误：${_friendlyError(msg)}');
+        if (msg.isEmpty || !mounted) return;
+        final hasStarted = _duration > Duration.zero || _isPlaying;
+        if (isNonFatalPlaybackError(msg, hasPlaybackStarted: hasStarted)) {
+          AppLogger.w('PlayerPage', '忽略非致命瞬时播放警告: ${_friendlyError(msg)}');
+          return;
         }
+        setState(() => _error = '播放错误：${_friendlyError(msg)}');
       }),
     ]);
   }
@@ -649,6 +681,11 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     switch (event.logicalKey) {
       case LogicalKeyboardKey.space:
       case LogicalKeyboardKey.keyK:
+      case LogicalKeyboardKey.select:
+      case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.numpadEnter:
+      case LogicalKeyboardKey.mediaPlayPause:
+      case LogicalKeyboardKey.gameButtonA:
         _engine.playOrPause();
         _showFeedback(
           _isPlaying ? '已暂停' : '继续播放',
@@ -660,6 +697,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowRight:
         _seekRelative(shift ? 30 : 10);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.mediaRewind:
+        _seekRelative(-30);
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.mediaFastForward:
+        _seekRelative(30);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowUp:
         _adjustVolume(5);
@@ -691,6 +734,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         if (prev != null) _switchToEpisode(prev);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.escape:
+      case LogicalKeyboardKey.goBack:
         _exitPlayer();
         return KeyEventResult.handled;
       default:

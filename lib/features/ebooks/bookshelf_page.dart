@@ -45,6 +45,7 @@ class _BookshelfPageState extends ConsumerState<BookshelfPage> {
     final entries = library.entries;
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('我的书架'),
         actions: [
