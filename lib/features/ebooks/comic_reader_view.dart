@@ -474,7 +474,7 @@ class _ComicReaderViewState extends ConsumerState<ComicReaderView> {
           physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
           ),
-          cacheExtent: 2000,
+          scrollCacheExtent: const ScrollCacheExtent.pixels(2000),
           itemCount: _pageCount,
           itemExtentBuilder: (index, dimensions) {
             final extentWidth = dimensions.crossAxisExtent > 0
@@ -886,7 +886,7 @@ class _ThumbnailSheet extends StatelessWidget {
             Expanded(
               child: GridView.builder(
                 padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                cacheExtent: 1200,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 108,
                   mainAxisSpacing: 10,

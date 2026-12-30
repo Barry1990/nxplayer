@@ -10,6 +10,7 @@ import '../music/music_enrichment_providers.dart';
 import '../music/music_library_providers.dart';
 import '../music/music_settings_page.dart';
 import 'about_page.dart';
+import 'backup_settings_page.dart';
 import 'metadata_settings_page.dart';
 import 'playback_settings_page.dart';
 import 'reader_settings_page.dart';
@@ -35,6 +36,7 @@ class SettingsPage extends ConsumerWidget {
     final musicSettings = ref.watch(musicSettingsProvider);
     final musicLibrary = ref.watch(musicLibraryProvider);
     final musicEnrichment = ref.watch(musicEnrichmentProvider);
+    final version = ref.watch(appVersionProvider).value ?? '1.0.0';
     final palette = ReaderThemePalette.byIndex(readerSettings.textThemeIndex);
 
     return Scaffold(
@@ -112,9 +114,18 @@ class SettingsPage extends ConsumerWidget {
                   ),
                   const SettingsGroupDivider(),
                   SettingsTile(
+                    icon: Icons.backup_outlined,
+                    iconColor: AppTheme.accentGold,
+                    title: '备份与恢复',
+                    subtitle: '导出或恢复配置与进度（不含令牌与 Key）',
+                    onTap: () =>
+                        _push(context, const BackupSettingsPage()),
+                  ),
+                  const SettingsGroupDivider(),
+                  SettingsTile(
                     icon: Icons.info_outline_rounded,
                     title: '关于',
-                    subtitle: '版本 0.1.0 · 品牌与第三方声明',
+                    subtitle: '版本 $version · 品牌与第三方声明',
                     onTap: () => _push(context, const AboutPage()),
                   ),
                 ],

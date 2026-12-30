@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import '../../core/utils/app_logger.dart';
 import '../../domain/music/music_models.dart';
 import '../../domain/music/music_source.dart';
 import 'audio_cache_manager.dart';
@@ -79,8 +80,10 @@ class LocalAudioProxy {
         return;
       }
       final segments = req.uri.pathSegments;
-      // ignore: avoid_print
-      print('[LocalAudioProxy] ${req.method} ${req.uri.path} range=${req.headers.value(HttpHeaders.rangeHeader)}');
+      AppLogger.d(
+        'LocalAudioProxy',
+        '${req.method} ${req.uri.path} range=${req.headers.value(HttpHeaders.rangeHeader)}',
+      );
       if (segments.length != 3 || segments[0] != 'audio') {
         res.statusCode = HttpStatus.notFound;
         await res.close();
@@ -172,8 +175,7 @@ class LocalAudioProxy {
         _activeKeys.remove(activeKey);
       }
     } catch (e, st) {
-      // ignore: avoid_print
-      print('[LocalAudioProxy] error: $e\n$st');
+      AppLogger.e('LocalAudioProxy', 'proxy error', e, st);
       try {
         res.statusCode = HttpStatus.badGateway;
         res.headers.contentType = ContentType.text;

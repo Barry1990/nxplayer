@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
+import '../../core/utils/app_logger.dart';
 import '../../domain/models/server_config.dart';
 import '../../domain/music/music_source.dart';
 import '../baidupan/baidu_oauth.dart';
@@ -305,8 +306,7 @@ class BaiduMusicSource implements MusicSource {
       }
       if (networkError != null || response == null) {
         lastError = networkError ?? '音频源重定向次数过多';
-        // ignore: avoid_print
-        print('[BaiduMusicSource] openStream fail fsId=$fsId: $lastError');
+        AppLogger.w('BaiduMusicSource', 'openStream fail fsId=$fsId: $lastError');
         if (attempt == 0) continue;
         break;
       }
@@ -321,8 +321,10 @@ class BaiduMusicSource implements MusicSource {
         _discardBody(body);
         invalidateDlink(fsId);
         lastError = '音频直链已失效（HTTP $status）';
-        // ignore: avoid_print
-        print('[BaiduMusicSource] openStream rejected fsId=$fsId HTTP $status url=${Uri.tryParse(currentUrl)?.host}');
+        AppLogger.w(
+          'BaiduMusicSource',
+          'openStream rejected fsId=$fsId HTTP $status host=${Uri.tryParse(currentUrl)?.host}',
+        );
         if (attempt == 0) continue;
         break;
       }

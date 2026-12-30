@@ -6,6 +6,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../core/utils/app_logger.dart';
 import '../../data/music/baidu_music_source.dart';
 import '../../data/music/local_audio_proxy.dart';
 import '../../data/music/music_audio_handler.dart';
@@ -251,8 +252,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
 
   Future<void> _ensureEngine() async {
     if (_player != null) return;
-    // ignore: avoid_print
-    print('[MusicPlayback] creating Player...');
+    AppLogger.d('MusicPlayback', 'creating Player...');
     final player = Player(
       configuration: PlayerConfiguration(
         bufferSize: 32 * 1024 * 1024,
@@ -306,8 +306,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
         if (_disposed) return;
         final msg = message.trim();
         if (msg.isEmpty) return;
-        // ignore: avoid_print
-        print('[MusicPlayback] player error: $msg');
+        AppLogger.e('MusicPlayback', 'player error: $msg');
         _setState(
           state.copyWith(
             loading: false,
@@ -323,8 +322,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
   }
 
   Future<void> _configureAudioSession() async {
-    // ignore: avoid_print
-    print('[MusicPlayback] configuring AudioSession...');
+    AppLogger.d('MusicPlayback', 'configuring AudioSession...');
     try {
       final session = await AudioSession.instance;
       _audioSession = session;
@@ -428,8 +426,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
     List<MusicTrack> tracks, {
     int startIndex = 0,
   }) async {
-    // ignore: avoid_print
-    print('[MusicPlayback] playTracks count=${tracks.length} startIndex=$startIndex');
+    AppLogger.d('MusicPlayback', 'playTracks count=${tracks.length} startIndex=$startIndex');
     if (tracks.isEmpty) return;
     for (final t in tracks) {
       _trackIndex[t.id] = t;
@@ -725,15 +722,13 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
     Duration? startAt,
     bool autoPlay = true,
   }) async {
-    // ignore: avoid_print
-    print('[MusicPlayback] ENTER _playTrackAt index=$index queueLen=${state.queueIds.length}');
+    AppLogger.d('MusicPlayback', 'ENTER _playTrackAt index=$index queueLen=${state.queueIds.length}');
     final queue = state.queueIds;
     if (index < 0 || index >= queue.length) return;
     final trackId = queue[index];
     final track = _trackIndex[trackId];
     if (track == null) {
-      // ignore: avoid_print
-      print('[MusicPlayback] track not in _trackIndex: $trackId');
+      AppLogger.w('MusicPlayback', 'track not in _trackIndex: $trackId');
       _setState(state.copyWith(error: '曲目不存在或已从音乐库移除', loading: false));
       return;
     }
@@ -752,8 +747,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
       await _ensureEngine();
       final proxy = await _ensureProxy();
       final url = proxy.audioUrl(track.serverId, track.id);
-      // ignore: avoid_print
-      print('[MusicPlayback] _playTrackAt track=${track.title} url=$url');
+      AppLogger.d('MusicPlayback', '_playTrackAt track=${track.title} url=$url');
       if (url.isEmpty) {
         throw StateError('音频代理未启动');
       }
@@ -767,8 +761,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
         ),
         play: autoPlay,
       );
-      // ignore: avoid_print
-      print('[MusicPlayback] _player.open returned for ${track.title}');
+      AppLogger.d('MusicPlayback', '_player.open returned for ${track.title}');
       _setState(state.copyWith(loading: false));
       _notifyHandler();
       _persistSnapshot(immediate: true);
@@ -779,8 +772,7 @@ class MusicPlaybackNotifier extends Notifier<MusicPlaybackState>
         unawaited(ref.read(musicEnrichmentProvider.notifier).ensureEnriched());
       });
     } catch (e, st) {
-      // ignore: avoid_print
-      print('[MusicPlayback] _playTrackAt catch: $e\n$st');
+      AppLogger.e('MusicPlayback', '_playTrackAt failed', e, st);
       _setState(
         state.copyWith(
           loading: false,

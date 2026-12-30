@@ -14,6 +14,7 @@ import '../widgets/glass_surface.dart';
 import '../widgets/horizontal_carousel.dart';
 import '../widgets/poster_card.dart';
 import '../widgets/skeleton.dart';
+import 'onboarding_view.dart';
 
 class HomePage extends ConsumerWidget {
   const HomePage({super.key});
@@ -62,7 +63,10 @@ class HomePage extends ConsumerWidget {
 
     return Scaffold(
       body: activeServer == null
-          ? _EmptyServerState(onAddTap: () => context.go('/servers'))
+          ? OnboardingView(
+              onAddSource: () => context.go('/servers'),
+              onOpenSettings: () => context.go('/settings'),
+            )
           : feedAsync.when(
               loading: () => const HomeSkeleton(),
               error: (error, _) => SafeArea(
@@ -76,8 +80,9 @@ class HomePage extends ConsumerWidget {
               ),
               data: (feed) {
                 if (feed == null) {
-                  return _EmptyServerState(
-                    onAddTap: () => context.go('/servers'),
+                  return OnboardingView(
+                    onAddSource: () => context.go('/servers'),
+                    onOpenSettings: () => context.go('/settings'),
                   );
                 }
 
@@ -1135,45 +1140,6 @@ class _SectionHeader extends StatelessWidget {
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _EmptyServerState extends StatelessWidget {
-  final VoidCallback onAddTap;
-
-  const _EmptyServerState({required this.onAddTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Image.asset(
-                'assets/branding/logo_lockup_transparent.png',
-                width: 280,
-                fit: BoxFit.contain,
-              ),
-              const SizedBox(height: 18),
-              const Text(
-                '连接你的 Emby 服务器，开启客户端硬解影院体验',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: AppTheme.textSecondary, fontSize: 14),
-              ),
-              const SizedBox(height: 28),
-              FilledButton.icon(
-                onPressed: onAddTap,
-                icon: const Icon(Icons.add_rounded),
-                label: const Text('连接 Emby 服务器'),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

@@ -1,0 +1,8 @@
+# 复制为 android/key.properties 并填入正式发布签名信息（切勿提交 key.properties 或 keystore 文件）。
+# 生成示例：
+#   keytool -genkey -v -keystore ~/nxplayer-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias nxplayer
+
+storePassword=YOUR_STORE_PASSWORD
+keyPassword=YOUR_KEY_PASSWORD
+keyAlias=nxplayer
+storeFile=/absolute/path/to/nxplayer-release.jks

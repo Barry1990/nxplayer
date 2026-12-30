@@ -19,7 +19,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final storage = await LocalStorage.create();
     final container = ProviderContainer(
-      overrides: [localStorageProvider.overrideWithValue(storage)],
+      overrides: [
+        localStorageProvider.overrideWithValue(storage),
+        appVersionProvider.overrideWith((ref) async => '1.0.0 (1)'),
+      ],
     );
     addTearDown(container.dispose);
     await tester.pumpWidget(
@@ -103,6 +106,9 @@ void main() {
     await tester.tap(find.text('关于'));
     await tester.pumpAndSettle();
     expect(find.textContaining('未获 TMDB 认可'), findsOneWidget);
-    expect(find.textContaining('版本 0.1.0'), findsOneWidget);
+    expect(find.textContaining('LRCLIB'), findsOneWidget);
+    expect(find.textContaining('版本 1.0.0 (1)'), findsOneWidget);
+    expect(find.text('开源许可'), findsOneWidget);
+    expect(find.text('复制诊断日志'), findsOneWidget);
   });
 }

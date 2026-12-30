@@ -24,8 +24,8 @@ class BaiduOAuthService {
   BaiduOAuthService({
     required this.config,
     Dio? dio,
-    Future<bool> Function(Uri url)? launcher,
-  })  : _dio = dio ??
+    this._launcher,
+  }) : _dio = dio ??
             Dio(
               BaseOptions(
                 connectTimeout: const Duration(seconds: 15),
@@ -33,8 +33,7 @@ class BaiduOAuthService {
                 sendTimeout: const Duration(seconds: 15),
                 headers: {'Accept': 'application/json'},
               ),
-            ),
-        _launcher = launcher;
+            );
 
   Uri buildAuthorizeUri(String state) {
     return Uri.https('pan.baidu.com', '/union/oauth/authorize', {

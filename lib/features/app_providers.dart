@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../core/storage/local_storage.dart';
 import '../data/baidupan/baidu_config.dart';
@@ -24,6 +25,19 @@ final localStorageProvider = Provider<LocalStorage>((ref) {
 
 final deviceIdProvider = Provider<String>((ref) {
   return ref.watch(localStorageProvider).getOrCreateDeviceId();
+});
+
+/// 运行时读取应用版本号，与 pubspec.yaml 保持单一来源。
+final appVersionProvider = FutureProvider<String>((ref) async {
+  try {
+    final info = await PackageInfo.fromPlatform();
+    if (info.version.isEmpty) return '1.0.0';
+    return info.buildNumber.isNotEmpty
+        ? '${info.version} (${info.buildNumber})'
+        : info.version;
+  } catch (_) {
+    return '1.0.0';
+  }
 });
 
 class ServerListNotifier extends Notifier<List<ServerConfig>> {

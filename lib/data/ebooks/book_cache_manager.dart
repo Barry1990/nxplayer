@@ -6,6 +6,7 @@ import 'dart:isolate';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/utils/app_logger.dart';
 import '../../domain/ebooks/book_document.dart';
 import '../../domain/ebooks/cloud_ebook_source.dart';
 import '../../domain/ebooks/ebook_models.dart';
@@ -225,12 +226,11 @@ class BookCacheManager {
     // 手动处理 301/302/303/307/308 重定向，确保每一跳都携带原始请求头（如 User-Agent: pan.baidu.com）。
     for (var hop = 0; hop <= 8; hop++) {
       final reqUri = Uri.tryParse(currentUrl);
-      // ignore: avoid_print
-      print(
-        '[BookCacheManager] hop=$hop GET '
-        '${reqUri?.host ?? ''}${reqUri?.path ?? ''} '
-        'headers=${grant.headers.keys.toList()} '
-        'ua=${grant.headers['User-Agent'] ?? grant.headers['user-agent'] ?? ''}',
+      AppLogger.d(
+        'BookCacheManager',
+        'hop=$hop GET ${reqUri?.host ?? ''}${reqUri?.path ?? ''} '
+            'headers=${grant.headers.keys.toList()} '
+            'ua=${grant.headers['User-Agent'] ?? grant.headers['user-agent'] ?? ''}',
       );
       try {
         response = await _dio.get<ResponseBody>(
@@ -269,11 +269,10 @@ class BookCacheManager {
         currentUrl = loc.startsWith('http://') || loc.startsWith('https://')
             ? loc
             : nextUri.toString();
-        // ignore: avoid_print
-        print(
-          '[BookCacheManager] hop=$hop -> HTTP $status '
-          'Location ${nextUri.host}${nextUri.path} '
-          'params=${nextUri.queryParameters.keys.toList()}',
+        AppLogger.d(
+          'BookCacheManager',
+          'hop=$hop -> HTTP $status Location ${nextUri.host}${nextUri.path} '
+              'params=${nextUri.queryParameters.keys.toList()}',
         );
         continue;
       }
@@ -292,8 +291,7 @@ class BookCacheManager {
           targetUri.host.isNotEmpty ? '${targetUri.host}${targetUri.path}' : '';
       final msg =
           'HTTP $status${hostInfo.isNotEmpty ? ' ($hostInfo)' : ''}${detail.isNotEmpty ? '：$detail' : ''}';
-      // ignore: avoid_print
-      print('[BookCacheManager] 下载被拒绝: $msg');
+      AppLogger.w('BookCacheManager', '下载被拒绝: $msg');
       throw _DownloadAuthException('下载被拒绝 $msg');
     }
     if (status < 200 || status >= 300) {
