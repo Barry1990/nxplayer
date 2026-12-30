@@ -81,6 +81,12 @@ class BaiduVideoRecord {
   final int? width;
   final int? height;
 
+  /// 由 `.strm` 映射或目录解析得到的展示标题（优先于原始文件名，如 `ADN-796`）。
+  final String? displayTitle;
+
+  /// `.strm` 指向的目标 URL 或 `media_<hex>` 标识（用于按需定位加密 HLS 目录，免扫 TS）。
+  final String? targetRef;
+
   const BaiduVideoRecord({
     required this.fsId,
     required this.path,
@@ -92,6 +98,8 @@ class BaiduVideoRecord {
     this.durationMs,
     this.width,
     this.height,
+    this.displayTitle,
+    this.targetRef,
   });
 
   bool get isThumbFromBaidu => thumbUrl != null && thumbUrl!.isNotEmpty;
@@ -102,6 +110,8 @@ class BaiduVideoRecord {
     int? durationMs,
     int? width,
     int? height,
+    String? displayTitle,
+    String? targetRef,
   }) {
     return BaiduVideoRecord(
       fsId: fsId,
@@ -114,6 +124,8 @@ class BaiduVideoRecord {
       durationMs: durationMs ?? this.durationMs,
       width: width ?? this.width,
       height: height ?? this.height,
+      displayTitle: displayTitle ?? this.displayTitle,
+      targetRef: targetRef ?? this.targetRef,
     );
   }
 
@@ -129,6 +141,9 @@ class BaiduVideoRecord {
       if (durationMs != null) 'durationMs': durationMs,
       if (width != null) 'width': width,
       if (height != null) 'height': height,
+      if (displayTitle != null && displayTitle!.isNotEmpty)
+        'displayTitle': displayTitle,
+      if (targetRef != null && targetRef!.isNotEmpty) 'targetRef': targetRef,
     };
   }
 
@@ -145,6 +160,8 @@ class BaiduVideoRecord {
       durationMs: (json['durationMs'] as num?)?.toInt(),
       width: (json['width'] as num?)?.toInt(),
       height: (json['height'] as num?)?.toInt(),
+      displayTitle: json['displayTitle'] as String?,
+      targetRef: json['targetRef'] as String?,
     );
   }
 }
@@ -390,7 +407,9 @@ class BaiduCatalogIndex {
       final parsed = parseMediaName(record.name);
       parsedByFsId[record.fsId] = parsed;
 
-      if (parsed.isEpisode) {
+      // .strm 索引通常以番号命名（如 ADN-796.strm），不能误归为剧集第 796 集
+      final isStrm = record.name.toLowerCase().endsWith('.strm');
+      if (parsed.isEpisode && !isStrm) {
         final dir = _parentDir(record.path);
         final seasonOfDir = _seasonFromFolderName(_basename(dir));
         final String seriesDir;
@@ -732,7 +751,60 @@ MediaTechInfo _techWithSize(MediaTechInfo tech, int? sizeBytes) {
   );
 }
 
+final RegExp _hlsHashFolderRe = RegExp(r'^media_[0-9a-f]{6,}$', caseSensitive: false);
+const Set<String> _genericHlsFolders = {
+  'hls',
+  'm3u8',
+  'stream',
+  'video',
+  'videos',
+  'media',
+  'data',
+  'upload',
+  'cloud_upload',
+  'downloads',
+};
+
+/// 从 HLS 清单路径向上提取真实片名（遇到 `media_<hex>` 容器目录则返回 null，交由 `.strm` 映射回填）。
+String? resolveHlsTitleFromPath(String path, {String? root}) {
+  final normRoot = (root ?? '').trim().replaceAll(RegExp(r'/+$'), '');
+  var current = path;
+  for (var i = 0; i < 4; i++) {
+    final slash = current.lastIndexOf('/');
+    if (slash <= 0) break;
+    current = current.substring(0, slash);
+    if (normRoot.isNotEmpty && current == normRoot) break;
+    final folder = _basename(current).trim();
+    if (folder.isEmpty || folder == '/') break;
+    if (_hlsHashFolderRe.hasMatch(folder)) {
+      // `media_<hex>` 通常是独立随机目录，上层往往是公共目录（如 cloud_upload），交由 .strm 映射回填
+      return null;
+    }
+    if (_genericHlsFolders.contains(folder.toLowerCase())) continue;
+    return folder;
+  }
+  return null;
+}
+
 String _movieTitle(ParsedMediaName parsed, BaiduVideoRecord record) {
+  final override = record.displayTitle?.trim() ?? '';
+  if (override.isNotEmpty) return override;
+  final lowerName = record.name.trim().toLowerCase();
+  if (lowerName.endsWith('.strm')) {
+    final base = _stripExt(record.name).trim();
+    if (base.isNotEmpty) return base;
+  }
+  if (lowerName == 'index.m3u8' ||
+      lowerName == 'master.m3u8' ||
+      lowerName == 'playlist.m3u8') {
+    final fromPath = resolveHlsTitleFromPath(record.path, root: record.root);
+    if (fromPath != null && fromPath.isNotEmpty) return fromPath;
+    final slash = record.path.lastIndexOf('/');
+    if (slash > 0) {
+      final parent = _basename(record.path.substring(0, slash)).trim();
+      if (parent.isNotEmpty && parent != '/') return parent;
+    }
+  }
   final t = parsed.title.trim();
   if (t.isNotEmpty && !RegExp(r'^[\d\s._\-–—]+$').hasMatch(t)) return t;
   final fallback = _stripExt(record.name).trim();

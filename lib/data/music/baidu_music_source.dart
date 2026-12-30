@@ -10,6 +10,7 @@ import '../baidupan/baidu_oauth.dart';
 import '../baidupan/baidu_pan_client.dart';
 import '../baidupan/baidu_token_manager.dart';
 import '../baidupan/baidu_token_store.dart';
+import 'emby_music_source.dart';
 
 int _asInt(dynamic value) {
   if (value is num) return value.toInt();
@@ -410,11 +411,12 @@ MusicSource? createMusicSource({
         client: BaiduPanClient(tokenManager: tokenManager),
       );
     case ServerType.emby:
+      return EmbyMusicSource(config: server);
     case ServerType.jellyfin:
     case ServerType.plex:
     case ServerType.webdav:
     case ServerType.smb:
-      // 预留：Emby 音乐库与其它网盘来源在后续阶段接入同一抽象
+      // 预留：其它网盘与媒体服务器来源在后续阶段接入同一抽象
       return null;
   }
 }

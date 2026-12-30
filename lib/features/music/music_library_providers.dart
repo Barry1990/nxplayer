@@ -21,7 +21,7 @@ final musicCatalogStoreProvider = Provider<MusicCatalogStore>((ref) {
   return MusicCatalogStore();
 });
 
-/// 当前活跃服务器的音乐来源（当前仅百度网盘，后续可扩展）。
+/// 当前活跃服务器的音乐来源（支持百度网盘与 Emby）。
 final activeMusicSourceProvider = Provider<MusicSource?>((ref) {
   final server = ref.watch(activeServerProvider);
   if (server == null || !server.isAuthenticated) return null;
@@ -255,8 +255,11 @@ class MusicLibraryNotifier extends Notifier<MusicLibraryState> {
   // 扫描
   // -------------------------------------------------------------------------
 
-  /// 音乐扫描根目录：已配置媒体库时只扫描音乐/混合库，否则回退到全部授权目录。
+  /// 音乐扫描根目录：Emby 直接扫描全部音乐库；网盘已配置媒体库时只扫描音乐/混合库。
   List<String> resolveMusicRoots(ServerConfig server) {
+    if (server.type == ServerType.emby) {
+      return const ['/'];
+    }
     final libraries = ref.read(localStorageProvider).loadCloudLibraries(server.id);
     if (libraries.isNotEmpty) {
       return normalizeCloudRootPaths(
@@ -268,6 +271,9 @@ class MusicLibraryNotifier extends Notifier<MusicLibraryState> {
 
   /// 音乐根目录为空时的引导信息（null 表示根目录正常）。
   MusicScanHint? _rootsHint(ServerConfig server) {
+    if (server.type == ServerType.emby) {
+      return null;
+    }
     final libraries = ref
         .read(localStorageProvider)
         .loadCloudLibraries(server.id);

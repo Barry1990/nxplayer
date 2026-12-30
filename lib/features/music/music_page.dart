@@ -165,8 +165,8 @@ class _MusicPageState extends ConsumerState<MusicPage> {
       body: server == null
           ? EmptyStateView(
               icon: Icons.library_music_outlined,
-              title: '还没有连接网盘',
-              message: '连接百度网盘后即可流式播放其中的 MP3 / FLAC / WAV 等音乐\n边听边缓存，自动补全封面与歌词',
+              title: '还没有连接媒体源',
+              message: '连接百度网盘或 Emby 后即可流式播放 MP3 / FLAC / WAV 等音乐\n边听边缓存，自动补全封面与歌词',
               actionLabel: '前往连接',
               onAction: () => context.go('/servers'),
             )
@@ -174,7 +174,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
               ? EmptyStateView(
                   icon: Icons.music_off_rounded,
                   title: '当前服务器暂不支持音乐',
-                  message: '音乐功能目前支持百度网盘\nEmby 等更多来源将在后续版本开放',
+                  message: '音乐功能目前已支持百度网盘与 Emby\n更多来源将在后续版本开放',
                   actionLabel: '切换服务器',
                   onAction: () => context.go('/servers'),
                 )

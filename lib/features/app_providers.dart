@@ -4,11 +4,13 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../core/storage/hls_key_store.dart';
 import '../core/storage/local_storage.dart';
 import '../data/baidupan/baidu_config.dart';
 import '../data/baidupan/baidu_oauth.dart';
 import '../data/baidupan/baidu_pan_provider.dart';
 import '../data/baidupan/baidu_token_store.dart';
+import '../data/baidupan/local_hls_proxy.dart';
 import '../data/ebooks/book_cache_manager.dart';
 import '../data/emby/emby_provider.dart';
 import '../data/music/music_catalog_store.dart';
@@ -321,6 +323,18 @@ final scrapeStatusProvider =
   ScrapeStatusNotifier.new,
 );
 
+final hlsKeyStoreProvider = Provider<HlsKeyStore>((ref) {
+  return HlsKeyStore();
+});
+
+final localHlsProxyProvider = Provider<LocalHlsProxy>((ref) {
+  final proxy = LocalHlsProxy();
+  ref.onDispose(() {
+    unawaited(proxy.dispose());
+  });
+  return proxy;
+});
+
 final mediaServerProvider = Provider<MediaServerProvider?>((ref) {
   final server = ref.watch(activeServerProvider);
   if (server == null || !server.isAuthenticated) return null;
@@ -339,6 +353,8 @@ final mediaServerProvider = Provider<MediaServerProvider?>((ref) {
         tmdbConfig: ref.watch(tmdbConfigProvider),
         scrapeStore: ScrapeStore(storage: storage, serverId: server.id),
         onScrapeChanged: () => ref.read(scrapeRevisionProvider.notifier).bump(),
+        hlsProxy: ref.watch(localHlsProxyProvider),
+        hlsKeyStore: ref.watch(hlsKeyStoreProvider),
       );
     case ServerType.jellyfin:
     case ServerType.plex:

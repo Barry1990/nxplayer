@@ -45,6 +45,7 @@ const Set<String> _videoExtensions = {
   'f4v',
   'vob',
   'm3u8',
+  'strm',
 };
 
 /// 解析视频文件名（不含目录）。

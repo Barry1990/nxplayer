@@ -336,6 +336,20 @@ class BaiduPanClient {
     );
   }
 
+  /// 递归列出指定目录下的其它文件（category=6，用于发现归类为“其他”的 `.m3u8` 清单）。
+  Future<BaiduCategoryPage> categoryListOther(
+    String parentPath, {
+    int start = 0,
+    int limit = 1000,
+  }) {
+    return _categoryList(
+      6,
+      parentPath,
+      start: start,
+      limit: limit,
+    );
+  }
+
   Future<BaiduCategoryPage> _categoryList(
     int category,
     String parentPath, {

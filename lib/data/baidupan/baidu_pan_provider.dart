@@ -1,6 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:dio/dio.dart';
+
+import '../../core/storage/hls_key_store.dart';
 import '../../core/storage/local_storage.dart';
+import '../../core/utils/app_logger.dart';
 import '../../domain/baidupan/media_name_parser.dart';
 import '../../domain/models/cloud_library.dart';
 import '../../domain/models/media_item.dart';
@@ -18,6 +23,7 @@ import 'baidu_oauth.dart';
 import 'baidu_pan_client.dart';
 import 'baidu_token_manager.dart';
 import 'baidu_token_store.dart';
+import 'local_hls_proxy.dart';
 
 /// 扫描进度（每个授权目录分页拉取时回调）。
 class BaiduScanProgress {
@@ -108,11 +114,15 @@ class BaiduPanProvider implements MediaServerProvider {
   final TmdbConfig tmdbConfig;
   final ScrapeStore? scrapeStore;
   final void Function()? onScrapeChanged;
+  final LocalHlsProxy? hlsProxy;
+  final HlsKeyStore? hlsKeyStore;
 
   BaiduCatalogCache? _cache;
   BaiduCatalogIndex? _index;
   Map<int, BaiduProgressEntry>? _progress;
   final Map<int, _CachedBaiduMeta> _metaCache = {};
+  final Map<String, String> _mediaDirCache = {};
+  LocalHlsProxy? _ownedHlsProxy;
   int _lastScrapeNotifyMs = 0;
 
   BaiduPanProvider({
@@ -127,6 +137,8 @@ class BaiduPanProvider implements MediaServerProvider {
     ),
     this.scrapeStore,
     this.onScrapeChanged,
+    this.hlsProxy,
+    this.hlsKeyStore,
   });
 
   String get _imageBase => tmdbConfig.normalizedImageBase;
@@ -173,16 +185,29 @@ class BaiduPanProvider implements MediaServerProvider {
     return cache;
   }
 
-  /// 视频扫描根目录：已配置媒体库时只扫描影视/混合库，否则回退到全部授权目录。
+  /// 视频扫描根目录：已配置媒体库时包含影视/混合/STRM 库，否则回退到全部授权目录。
   List<String> _resolveVideoRoots(BaiduCatalogCache cache) {
     final libraries = storage.loadCloudLibraries(config.id);
     if (libraries.isNotEmpty) {
-      final roots = mediaLibraryRoots(libraries, CloudMediaType.video);
+      final roots = <String>[
+        ...mediaLibraryRoots(libraries, CloudMediaType.video),
+        ...mediaLibraryRoots(libraries, CloudMediaType.strm),
+      ];
       return roots.isEmpty ? const <String>[] : normalizeBaiduRoots(roots);
     }
     return normalizeBaiduRoots(
       config.authorizedPaths.isNotEmpty ? config.authorizedPaths : cache.roots,
     );
+  }
+
+  /// 仅标记为 STRM 的目录集合（跳过 category=1 视频扫描，避免拉取大量 .ts 分片）。
+  Set<String> _resolveStrmOnlyRoots() {
+    final libraries = storage.loadCloudLibraries(config.id);
+    return {
+      for (final lib in libraries)
+        if (lib.type == CloudMediaType.strm)
+          ...normalizeBaiduRoots([lib.path]),
+    };
   }
 
   BaiduCatalogIndex _getIndex() {
@@ -240,54 +265,219 @@ class BaiduPanProvider implements MediaServerProvider {
   }) async {
     final oldCache = _loadCache();
     final roots = _resolveVideoRoots(oldCache);
+    final strmOnlyRoots = _resolveStrmOnlyRoots();
     final oldByFsId = {for (final v in oldCache.videos) v.fsId: v};
     final seen = <int>{};
     final videos = <BaiduVideoRecord>[];
     var pages = 0;
 
+    final strmFiles = <BaiduCloudFile>[];
     for (final root in roots) {
-      var start = 0;
-      var page = 0;
-      while (true) {
-        if (page > 0) {
-          await Future<void>.delayed(const Duration(milliseconds: _scanPacingMs));
-        }
-        final result = await client.categoryListVideos(
-          root,
-          start: start,
-          limit: _pageLimit,
-        );
-        page += 1;
-        pages += 1;
-        for (final file in result.files) {
-          if (file.fsId == 0 || seen.contains(file.fsId)) continue;
-          seen.add(file.fsId);
-          final old = oldByFsId[file.fsId];
-          videos.add(
-            BaiduVideoRecord(
-              fsId: file.fsId,
-              path: file.path.isNotEmpty ? file.path : _joinPath(root, file.name),
-              name: file.name,
-              root: root,
-              size: file.size,
-              mtime: file.mtime,
-              thumbUrl: file.thumbUrl ?? old?.thumbUrl,
-              durationMs: old?.durationMs,
-              width: old?.width,
-              height: old?.height,
-            ),
+      final isStrmOnly = strmOnlyRoots.contains(root);
+      if (!isStrmOnly) {
+        var start = 0;
+        var page = 0;
+        while (true) {
+          if (page > 0) {
+            await Future<void>.delayed(
+              const Duration(milliseconds: _scanPacingMs),
+            );
+          }
+          final result = await client.categoryListVideos(
+            root,
+            start: start,
+            limit: _pageLimit,
           );
+          page += 1;
+          pages += 1;
+          for (final file in result.files) {
+            if (file.fsId == 0 || seen.contains(file.fsId)) continue;
+            seen.add(file.fsId);
+            final old = oldByFsId[file.fsId];
+            videos.add(
+              BaiduVideoRecord(
+                fsId: file.fsId,
+                path: file.path.isNotEmpty
+                    ? file.path
+                    : _joinPath(root, file.name),
+                name: file.name,
+                root: root,
+                size: file.size,
+                mtime: file.mtime,
+                thumbUrl: file.thumbUrl ?? old?.thumbUrl,
+                durationMs: old?.durationMs,
+                width: old?.width,
+                height: old?.height,
+                displayTitle: old?.displayTitle,
+                targetRef: old?.targetRef,
+              ),
+            );
+          }
+          onProgress?.call(
+            BaiduScanProgress(root: root, scanned: videos.length, page: page),
+          );
+          if (!result.hasMore ||
+              result.files.isEmpty ||
+              result.nextStart <= start) {
+            break;
+          }
+          start = result.nextStart;
+          if (page >= _maxPagesPerRoot) break;
         }
-        onProgress?.call(
-          BaiduScanProgress(root: root, scanned: videos.length, page: page),
-        );
-        if (!result.hasMore || result.files.isEmpty || result.nextStart <= start) {
-          break;
+      }
+
+      // 百度常将 .m3u8 与 .strm 归类为 category=6（其他），补充扫描
+      try {
+        var otherStart = 0;
+        var otherPage = 0;
+        while (otherPage < 20) {
+          final otherRes = await client.categoryListOther(
+            root,
+            start: otherStart,
+            limit: _pageLimit,
+          );
+          otherPage += 1;
+          pages += 1;
+          for (final file in otherRes.files) {
+            if (file.fsId == 0) continue;
+            final lower = file.name.toLowerCase();
+            if (lower.endsWith('.strm')) {
+              strmFiles.add(file);
+              if (isStrmOnly && !seen.contains(file.fsId)) {
+                seen.add(file.fsId);
+                final old = oldByFsId[file.fsId];
+                final title = file.name
+                    .replaceFirst(RegExp(r'\.strm$', caseSensitive: false), '')
+                    .trim();
+                videos.add(
+                  BaiduVideoRecord(
+                    fsId: file.fsId,
+                    path: file.path.isNotEmpty
+                        ? file.path
+                        : _joinPath(root, file.name),
+                    name: file.name,
+                    root: root,
+                    size: file.size,
+                    mtime: file.mtime,
+                    thumbUrl: old?.thumbUrl,
+                    durationMs: old?.durationMs,
+                    width: old?.width,
+                    height: old?.height,
+                    displayTitle: title.isNotEmpty ? title : old?.displayTitle,
+                    targetRef: old?.targetRef,
+                  ),
+                );
+              }
+              continue;
+            }
+            if (isStrmOnly) continue;
+            if (!lower.endsWith('.m3u8') || seen.contains(file.fsId)) continue;
+            seen.add(file.fsId);
+            final old = oldByFsId[file.fsId];
+            videos.add(
+              BaiduVideoRecord(
+                fsId: file.fsId,
+                path: file.path.isNotEmpty
+                    ? file.path
+                    : _joinPath(root, file.name),
+                name: file.name,
+                root: root,
+                size: file.size,
+                mtime: file.mtime,
+                thumbUrl: file.thumbUrl ?? old?.thumbUrl,
+                durationMs: old?.durationMs,
+                width: old?.width,
+                height: old?.height,
+                displayTitle: old?.displayTitle,
+                targetRef: old?.targetRef,
+              ),
+            );
+          }
+          if (isStrmOnly) {
+            onProgress?.call(
+              BaiduScanProgress(
+                root: root,
+                scanned: videos.length,
+                page: otherPage,
+              ),
+            );
+          }
+          if (!otherRes.hasMore ||
+              otherRes.files.isEmpty ||
+              otherRes.nextStart <= otherStart) {
+            break;
+          }
+          otherStart = otherRes.nextStart;
         }
-        start = result.nextStart;
-        if (page >= _maxPagesPerRoot) break;
+      } catch (e) {
+        AppLogger.w('BaiduPanProvider', '补充扫描 .m3u8 / .strm 失败，忽略继续', e);
       }
     }
+
+    // 过滤与 .m3u8 位于同一目录下的 .ts 分片，避免分片刷屏媒体库；
+    // 同目录同时存在 master.m3u8 与 index.m3u8 时仅保留 index.m3u8（避免重复卡片）
+    final hlsDirs = <String>{
+      for (final v in videos)
+        if (v.name.toLowerCase().endsWith('.m3u8')) _parentDir(v.path),
+    };
+    if (hlsDirs.isNotEmpty) {
+      final dirsWithIndex = <String>{
+        for (final v in videos)
+          if (v.name.toLowerCase() == 'index.m3u8') _parentDir(v.path),
+      };
+      videos.removeWhere((v) {
+        final lower = v.name.toLowerCase();
+        final dir = _parentDir(v.path);
+        if (lower.endsWith('.ts') && hlsDirs.contains(dir)) return true;
+        if (lower == 'master.m3u8' && dirsWithIndex.contains(dir)) return true;
+        return false;
+      });
+      seen
+        ..clear()
+        ..addAll(videos.map((v) => v.fsId));
+    }
+
+    // 若 .strm 位于媒体库目录之外的其他已授权目录（如 /data/strm），补充扫描 .strm
+    final strmSeen = {for (final f in strmFiles) f.fsId};
+    final extraRoots = <String>{
+      for (final p in config.authorizedPaths)
+        if (p.trim().isNotEmpty && !roots.contains(p.trim())) p.trim(),
+    };
+    for (final er in extraRoots) {
+      try {
+        var otherStart = 0;
+        for (var p = 0; p < 10; p++) {
+          final otherRes = await client.categoryListOther(
+            er,
+            start: otherStart,
+            limit: _pageLimit,
+          );
+          for (final file in otherRes.files) {
+            if (file.fsId == 0 || strmSeen.contains(file.fsId)) continue;
+            if (!file.name.toLowerCase().endsWith('.strm')) continue;
+            strmSeen.add(file.fsId);
+            strmFiles.add(file);
+          }
+          if (!otherRes.hasMore ||
+              otherRes.files.isEmpty ||
+              otherRes.nextStart <= otherStart) {
+            break;
+          }
+          otherStart = otherRes.nextStart;
+        }
+      } catch (e) {
+        AppLogger.d('BaiduPanProvider', '补充扫描授权目录 .strm 跳过: $er ($e)');
+      }
+    }
+
+    // 通过 .strm 文件内容（指向 media_xxx）为无法从路径提取片名的 m3u8 回填真实番号
+    final m3u8Count =
+        videos.where((v) => v.name.toLowerCase().endsWith('.m3u8')).length;
+    AppLogger.i(
+      'BaiduPanProvider',
+      '扫描汇总：视频/清单 ${videos.length}（其中 .m3u8 $m3u8Count），发现 .strm ${strmFiles.length}',
+    );
+    await _resolveStrmTitlesForHls(videos, strmFiles);
 
     final cache = BaiduCatalogCache(
       scannedAtMs: DateTime.now().millisecondsSinceEpoch,
@@ -984,6 +1174,15 @@ class BaiduPanProvider implements MediaServerProvider {
     final index = _getIndex();
     final record = index.recordsByFsId[fsId];
 
+    // .strm 索引条目：免扫 1900 个 TS，直接按需定位目标 media_<hex> 目录或播放目标 URL
+    if (record != null && record.name.toLowerCase().endsWith('.strm')) {
+      final strmPlayback = await _buildStrmPlayback(
+        itemId: itemId,
+        record: record,
+      );
+      if (strmPlayback != null) return strmPlayback;
+    }
+
     BaiduFileMeta? meta = _freshMeta(fsId)?.meta;
     if (meta == null) {
       // 批量获取同剧集直链（最多 100 个/次），减少接口配额消耗
@@ -1039,6 +1238,19 @@ class BaiduPanProvider implements MediaServerProvider {
         ? record.size
         : (meta.size > 0 ? meta.size : null);
 
+    // 百度网盘加密/多 TS HLS 清单：通过本地回环代理直连百度分片并在 App 内完成 AES-128 解密
+    if (fileName.toLowerCase().endsWith('.m3u8')) {
+      final hlsResult = await _buildBaiduHlsPlayback(
+        itemId: itemId,
+        fsId: fsId,
+        fileName: fileName,
+        playlistUrl: url,
+        record: record,
+        durationMs: durationMs,
+      );
+      if (hlsResult != null) return hlsResult;
+    }
+
     return PlaybackInfo(
       itemId: itemId,
       playSessionId: 'baidu_${DateTime.now().millisecondsSinceEpoch}',
@@ -1054,6 +1266,480 @@ class BaiduPanProvider implements MediaServerProvider {
         ),
       ],
     );
+  }
+
+  static String _parentDir(String path) {
+    final slash = path.lastIndexOf('/');
+    if (slash <= 0) return '/';
+    return path.substring(0, slash);
+  }
+
+  static final RegExp _mediaHashRe = RegExp(
+    r'(media_[0-9a-f]{6,})',
+    caseSensitive: false,
+  );
+
+  /// 读取 `.strm` 文件（小文本）：
+  /// 1. 为 `.strm` 自身记录 `targetRef`（目标 URL 或 `media_<hex>` 标识，供播放期按需定位，免扫 TS）；
+  /// 2. 为路径含 `media_<hex>` 的 `.m3u8` 条目回填真实番号 `displayTitle`。
+  Future<void> _resolveStrmTitlesForHls(
+    List<BaiduVideoRecord> videos,
+    List<BaiduCloudFile> strmFiles,
+  ) async {
+    if (strmFiles.isEmpty) return;
+    final strmVideoIndexByFsId = <int, int>{};
+    final neededM3u8Indices = <String, List<int>>{};
+    for (var i = 0; i < videos.length; i++) {
+      final v = videos[i];
+      final lower = v.name.toLowerCase();
+      if (lower.endsWith('.strm')) {
+        if (v.targetRef == null || v.targetRef!.trim().isEmpty) {
+          strmVideoIndexByFsId[v.fsId] = i;
+        }
+        continue;
+      }
+      if (!lower.endsWith('.m3u8')) continue;
+      if (v.displayTitle != null && v.displayTitle!.trim().isNotEmpty) continue;
+      final resolvedFromPath = resolveHlsTitleFromPath(v.path, root: v.root);
+      if (resolvedFromPath != null && resolvedFromPath.isNotEmpty) continue;
+      final match = _mediaHashRe.firstMatch(v.path);
+      if (match != null) {
+        final key = match.group(1)!.toLowerCase();
+        neededM3u8Indices.putIfAbsent(key, () => []).add(i);
+      }
+    }
+    if (strmVideoIndexByFsId.isEmpty && neededM3u8Indices.isEmpty) return;
+
+    try {
+      final strmByFsId = {
+        for (final f in strmFiles)
+          if (f.fsId > 0) f.fsId: f,
+      };
+      final idList = neededM3u8Indices.isNotEmpty
+          ? strmByFsId.keys.toList()
+          : strmVideoIndexByFsId.keys.toList();
+      final dlinkMap = await _fetchDlinksBatch(idList);
+      if (dlinkMap.isEmpty) return;
+
+      final token = await tokenManager.ensureValidToken();
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 8),
+          receiveTimeout: const Duration(seconds: 10),
+          followRedirects: true,
+          responseType: ResponseType.plain,
+        ),
+      );
+      var mappedCount = 0;
+      var strmCount = 0;
+      for (final entry in dlinkMap.entries) {
+        final file = strmByFsId[entry.key];
+        if (file == null) continue;
+        try {
+          final url = BaiduPanClient.buildDownloadUrl(entry.value, token);
+          final resp = await dio.get<String>(
+            url,
+            options: Options(headers: const {'User-Agent': _playbackUserAgent}),
+          );
+          final content = (resp.data ?? '').replaceFirst('\uFEFF', '').trim();
+          final firstLine = content
+              .split(RegExp(r'\r?\n'))
+              .map((l) => l.trim())
+              .firstWhere((l) => l.isNotEmpty && !l.startsWith('#'), orElse: () => '');
+          if (firstLine.isEmpty) continue;
+
+          // 回填 .strm 记录自身的 targetRef
+          final strmIdx = strmVideoIndexByFsId[entry.key];
+          if (strmIdx != null) {
+            videos[strmIdx] = videos[strmIdx].copyWith(targetRef: firstLine);
+            strmCount++;
+          }
+
+          // 回填关联 .m3u8 记录的真实番号标题
+          final match = _mediaHashRe.firstMatch(firstLine);
+          if (match == null) continue;
+          final key = match.group(1)!.toLowerCase();
+          final targets = neededM3u8Indices[key];
+          if (targets == null || targets.isEmpty) continue;
+          final strmTitle = file.name
+              .replaceFirst(RegExp(r'\.strm$', caseSensitive: false), '')
+              .trim();
+          if (strmTitle.isEmpty) continue;
+          for (final idx in targets) {
+            videos[idx] = videos[idx].copyWith(displayTitle: strmTitle);
+            mappedCount++;
+          }
+        } catch (e) {
+          AppLogger.d('BaiduPanProvider', '读取 .strm 跳过: ${file.name} ($e)');
+        }
+      }
+      if (strmCount > 0 || mappedCount > 0) {
+        AppLogger.i(
+          'BaiduPanProvider',
+          'STRM 解析完成：记录目标 $strmCount 个，回填 m3u8 标题 $mappedCount 个',
+        );
+      }
+    } catch (e) {
+      AppLogger.w('BaiduPanProvider', '解析 .strm 映射失败，忽略继续', e);
+    }
+  }
+
+  /// 位置无关地查找 `media_<hex>` 目录（优先已授权目录与父级兄弟目录，顺便批量缓存同级目录）。
+  Future<String?> _findBaiduMediaDir(String mediaHash, String? hintPath) async {
+    final targetKey = mediaHash.toLowerCase();
+    final cached = _mediaDirCache[targetKey];
+    if (cached != null) return cached;
+
+    final seeds = <String>[];
+    final seenSeeds = <String>{};
+    void addSeed(String raw) {
+      final norm = raw.trim().replaceAll(RegExp(r'/+$'), '');
+      final path = norm.isEmpty ? '/' : norm;
+      if (seenSeeds.add(path)) seeds.add(path);
+    }
+
+    if (hintPath != null && hintPath.isNotEmpty) {
+      final parent = _parentDir(hintPath);
+      addSeed(_parentDir(parent)); // 例如 /qnap/data/emby_local/a.strm -> /qnap/data
+      addSeed(parent);
+    }
+    for (final p in config.authorizedPaths) {
+      addSeed(p);
+    }
+    addSeed('/');
+
+    final visited = <String>{};
+    final queue = <({String dir, int depth})>[
+      for (final s in seeds) (dir: s, depth: 0),
+    ];
+
+    // 优先探索名字可能存放 HLS 的目录，且最多下探 3 层避免无谓遍历
+    final preferredKeywords = ['cloud_upload', 'm3u8', 'hls', 'video', 'data'];
+    var inspected = 0;
+    while (queue.isNotEmpty && inspected < 40) {
+      final current = queue.removeAt(0);
+      if (!visited.add(current.dir)) continue;
+      inspected++;
+
+      List<BaiduCloudFile> entries;
+      try {
+        entries = await _listAllDirFiles(current.dir);
+      } catch (e) {
+        AppLogger.d('BaiduPanProvider', '列目录跳过: ${current.dir} ($e)');
+        continue;
+      }
+
+      final subDirs = <String>[];
+      for (final entry in entries) {
+        if (!entry.isDir) continue;
+        final lowerName = entry.name.toLowerCase();
+        final fullPath = entry.path.isNotEmpty
+            ? entry.path
+            : _joinPath(current.dir, entry.name);
+        if (_mediaHashRe.hasMatch(lowerName)) {
+          final key = _mediaHashRe.firstMatch(lowerName)!.group(1)!.toLowerCase();
+          _mediaDirCache[key] = fullPath;
+          continue;
+        }
+        if (current.depth < 3) {
+          subDirs.add(fullPath);
+        }
+      }
+
+      final found = _mediaDirCache[targetKey];
+      if (found != null) {
+        AppLogger.i(
+          'BaiduPanProvider',
+          '已定位 $targetKey -> $found（已缓存 ${_mediaDirCache.length} 个 HLS 目录）',
+        );
+        return found;
+      }
+
+      // 将可能存放 HLS 分片的目录排到队首
+      for (final sub in subDirs) {
+        final lower = sub.toLowerCase();
+        final isPreferred = preferredKeywords.any(lower.contains);
+        if (isPreferred) {
+          queue.insert(0, (dir: sub, depth: current.depth + 1));
+        } else {
+          queue.add((dir: sub, depth: current.depth + 1));
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 点击 `.strm` 条目时按需定位并播放目标加密 HLS（不触碰其他视频的 TS 分片）。
+  Future<PlaybackInfo?> _buildStrmPlayback({
+    required String itemId,
+    required BaiduVideoRecord record,
+  }) async {
+    var target = record.targetRef?.trim() ?? '';
+    if (target.isEmpty) {
+      // 兜底：若缓存里还没有 targetRef，实时读取一次 .strm 文本
+      final metas = await client.fileMetas([record.fsId], dlink: true);
+      if (metas.isNotEmpty &&
+          metas.first.errno == 0 &&
+          (metas.first.dlink?.isNotEmpty ?? false)) {
+        final token = await tokenManager.ensureValidToken();
+        final url = BaiduPanClient.buildDownloadUrl(metas.first.dlink!, token);
+        final dio = Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 8),
+            receiveTimeout: const Duration(seconds: 10),
+            followRedirects: true,
+            responseType: ResponseType.plain,
+          ),
+        );
+        final resp = await dio.get<String>(
+          url,
+          options: Options(headers: const {'User-Agent': _playbackUserAgent}),
+        );
+        final lines = (resp.data ?? '')
+            .replaceFirst('\uFEFF', '')
+            .split(RegExp(r'\r?\n'))
+            .map((l) => l.trim());
+        target = lines.firstWhere(
+          (l) => l.isNotEmpty && !l.startsWith('#'),
+          orElse: () => '',
+        );
+      }
+    }
+    if (target.isEmpty) return null;
+
+    final match = _mediaHashRe.firstMatch(target);
+    if (match != null) {
+      final mediaHash = match.group(1)!;
+      final mediaDir = await _findBaiduMediaDir(mediaHash, record.path);
+      if (mediaDir != null) {
+        final dirFiles = await _listAllDirFiles(mediaDir);
+        BaiduCloudFile? playlistFile;
+        for (final f in dirFiles) {
+          if (f.isDir) continue;
+          final lower = f.name.toLowerCase();
+          if (lower == 'index.m3u8') {
+            playlistFile = f;
+            break;
+          }
+          if (lower == 'master.m3u8' || lower.endsWith('.m3u8')) {
+            playlistFile ??= f;
+          }
+        }
+        if (playlistFile != null) {
+          final metas = await client.fileMetas([playlistFile.fsId], dlink: true);
+          if (metas.isNotEmpty &&
+              metas.first.errno == 0 &&
+              (metas.first.dlink?.isNotEmpty ?? false)) {
+            final token = await tokenManager.ensureValidToken();
+            final url = BaiduPanClient.buildDownloadUrl(metas.first.dlink!, token);
+            final synthetic = BaiduVideoRecord(
+              fsId: playlistFile.fsId,
+              path: playlistFile.path.isNotEmpty
+                  ? playlistFile.path
+                  : _joinPath(mediaDir, playlistFile.name),
+              name: playlistFile.name,
+              root: record.root,
+              size: playlistFile.size,
+              mtime: playlistFile.mtime,
+              displayTitle: record.displayTitle,
+            );
+            return _buildBaiduHlsPlayback(
+              itemId: itemId,
+              fsId: playlistFile.fsId,
+              fileName: playlistFile.name,
+              playlistUrl: url,
+              record: synthetic,
+              durationMs: record.durationMs,
+            );
+          }
+        }
+      }
+    }
+
+    // 兜底：若目标不是网盘 media_<hex>，直接交由播放器播放目标 URL
+    if (target.startsWith('http://') || target.startsWith('https://')) {
+      return PlaybackInfo(
+        itemId: itemId,
+        playSessionId: 'baidu_strm_${DateTime.now().millisecondsSinceEpoch}',
+        mediaSources: [
+          MediaSourceInfo(
+            id: 'bp_strm_${record.fsId}',
+            name: record.displayTitle ?? record.name,
+            container: target.toLowerCase().contains('.m3u8') ? 'hls' : null,
+            directPlayUrl: target,
+          ),
+        ],
+      );
+    }
+    return null;
+  }
+
+  /// 分页列出目录全部文件（解决单目录超过 1000 个 TS 分片时截断的问题）。
+  Future<List<BaiduCloudFile>> _listAllDirFiles(String dir) async {
+    final all = <BaiduCloudFile>[];
+    var start = 0;
+    for (var page = 0; page < 20; page++) {
+      final batch = await client.listDir(dir, start: start, limit: _pageLimit);
+      if (batch.isEmpty) break;
+      all.addAll(batch);
+      if (batch.length < _pageLimit) break;
+      start += batch.length;
+    }
+    return all;
+  }
+
+  Future<Map<int, String>> _fetchDlinksBatch(List<int> fsIds) async {
+    final map = <int, String>{};
+    for (var i = 0; i < fsIds.length; i += 100) {
+      final batch = fsIds.sublist(
+        i,
+        i + 100 > fsIds.length ? fsIds.length : i + 100,
+      );
+      final metas = await client.fileMetas(batch, dlink: true);
+      for (final m in metas) {
+        if (m.errno == 0 && (m.dlink?.isNotEmpty ?? false)) {
+          map[m.fsId] = m.dlink!;
+        }
+      }
+    }
+    return map;
+  }
+
+  Future<PlaybackInfo?> _buildBaiduHlsPlayback({
+    required String itemId,
+    required int fsId,
+    required String fileName,
+    required String playlistUrl,
+    required BaiduVideoRecord? record,
+    required int? durationMs,
+  }) async {
+    try {
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 30),
+          followRedirects: true,
+          responseType: ResponseType.plain,
+        ),
+      );
+      final resp = await dio.get<String>(
+        playlistUrl,
+        options: Options(headers: const {'User-Agent': _playbackUserAgent}),
+      );
+      var rawPlaylist = resp.data ?? '';
+      if (!rawPlaylist.replaceFirst('\uFEFF', '').trimLeft().startsWith('#EXTM3U')) {
+        return null;
+      }
+
+      final dir = record != null ? _parentDir(record.path) : '/';
+      final dirFiles = await _listAllDirFiles(dir);
+      final fsIdByName = <String, int>{
+        for (final f in dirFiles)
+          if (!f.isDir && f.fsId > 0) f.name: f.fsId,
+      };
+
+      // 若用户点开的是 Master Playlist（如 master.m3u8 指向 index.m3u8），自动展开一层
+      if (rawPlaylist.contains('#EXT-X-STREAM-INF')) {
+        final variantRef = pickBestHlsVariantRef(rawPlaylist);
+        if (variantRef != null) {
+          final variantName = variantRef.split('?').first.split('/').last;
+          final variantFsId = fsIdByName[variantRef] ?? fsIdByName[variantName];
+          String? variantUrl;
+          if (variantRef.startsWith('http://') ||
+              variantRef.startsWith('https://')) {
+            variantUrl = variantRef;
+          } else if (variantFsId != null) {
+            final vMetas = await client.fileMetas([variantFsId], dlink: true);
+            if (vMetas.isNotEmpty &&
+                vMetas.first.errno == 0 &&
+                (vMetas.first.dlink?.isNotEmpty ?? false)) {
+              final token = await tokenManager.ensureValidToken();
+              variantUrl =
+                  BaiduPanClient.buildDownloadUrl(vMetas.first.dlink!, token);
+            }
+          }
+          if (variantUrl != null) {
+            final vResp = await dio.get<String>(
+              variantUrl,
+              options: Options(headers: const {'User-Agent': _playbackUserAgent}),
+            );
+            final vBody = vResp.data ?? '';
+            if (vBody.replaceFirst('\uFEFF', '').trimLeft().startsWith('#EXTM3U')) {
+              rawPlaylist = vBody;
+              AppLogger.i('BaiduPanProvider', 'Master Playlist 已展开为 $variantName');
+            }
+          }
+        }
+      }
+
+      final segRefs = extractHlsSegments(rawPlaylist);
+
+      final orderedFsIds = <int>[];
+      final seenFsIds = <int>{};
+      for (final ref in segRefs) {
+        if (ref.startsWith('http://') || ref.startsWith('https://')) continue;
+        final baseName = ref.split('?').first.split('/').last;
+        final segFsId = fsIdByName[ref] ?? fsIdByName[baseName];
+        if (segFsId != null && seenFsIds.add(segFsId)) {
+          orderedFsIds.add(segFsId);
+        }
+      }
+
+      // 起播仅预取前 100 个分片直链，其余分片由 LocalHlsProxy 按滑动窗口懒解析（防风控 + 秒开）
+      final prefetchIds = orderedFsIds.length > 100
+          ? orderedFsIds.sublist(0, 100)
+          : orderedFsIds;
+      final dlinksByFsId = await _fetchDlinksBatch(prefetchIds);
+
+      final keyStore = hlsKeyStore ?? HlsKeyStore();
+      await keyStore.ensureLoaded();
+      final proxy = hlsProxy ?? (_ownedHlsProxy ??= LocalHlsProxy());
+      final localUrl = await proxy.registerSession(
+        rawPlaylist: rawPlaylist,
+        fsIdBySegmentName: fsIdByName,
+        dlinksByFsId: dlinksByFsId,
+        orderedSegmentFsIds: orderedFsIds,
+        keyBytes: keyStore.activeKeyBytes,
+        fetchDlinksBatch: _fetchDlinksBatch,
+        ensureToken: tokenManager.ensureValidToken,
+      );
+
+      // 若清单内含 #EXTINF 时长信息，计算总时长兜底
+      int? computedDurationMs = durationMs;
+      if (computedDurationMs == null || computedDurationMs <= 0) {
+        var totalSec = 0.0;
+        for (final m in RegExp(r'#EXTINF:([0-9]+(?:\.[0-9]+)?)')
+            .allMatches(rawPlaylist)) {
+          totalSec += double.tryParse(m.group(1) ?? '') ?? 0;
+        }
+        if (totalSec > 0) computedDurationMs = (totalSec * 1000).round();
+      }
+
+      AppLogger.i(
+        'BaiduPanProvider',
+        'HLS 会话就绪：总分片 ${orderedFsIds.length}，起播预取 ${dlinksByFsId.length}/${prefetchIds.length}，本地密钥=${keyStore.isConfigured}',
+      );
+
+      return PlaybackInfo(
+        itemId: itemId,
+        playSessionId: 'baidu_hls_${DateTime.now().millisecondsSinceEpoch}',
+        mediaSources: [
+          MediaSourceInfo(
+            id: 'bp_hls_$fsId',
+            name: fileName.isNotEmpty ? fileName : 'HLS 视频',
+            container: 'hls',
+            runTimeTicks:
+                computedDurationMs != null && computedDurationMs > 0
+                    ? computedDurationMs * 10000
+                    : null,
+            directPlayUrl: localUrl,
+          ),
+        ],
+      );
+    } catch (e, st) {
+      AppLogger.e('BaiduPanProvider', '构建百度 HLS 播放代理失败', e, st);
+      return null;
+    }
   }
 
   Future<void> _mergeMetaIntoCache(int fsId, BaiduFileMeta meta) async {
@@ -1194,6 +1880,8 @@ BaiduPanProvider createBaiduPanProvider({
   TmdbConfig? tmdbConfig,
   ScrapeStore? scrapeStore,
   void Function()? onScrapeChanged,
+  LocalHlsProxy? hlsProxy,
+  HlsKeyStore? hlsKeyStore,
 }) {
   final tokenManager = BaiduTokenManager(
     serverId: config.id,
@@ -1214,6 +1902,8 @@ BaiduPanProvider createBaiduPanProvider({
         ),
     scrapeStore: scrapeStore,
     onScrapeChanged: onScrapeChanged,
+    hlsProxy: hlsProxy,
+    hlsKeyStore: hlsKeyStore,
   );
 }
 

@@ -2,6 +2,7 @@
 /// 扫描时只沿对应类型的目录进行，避免全盘递归遍历。
 enum CloudMediaType {
   video('影视', '只扫描该目录下的视频文件'),
+  strm('STRM', '只扫描 .strm 索引（不扫 .ts 分片），按需直连解密对应 HLS'),
   ebook('电子书', '只扫描该目录下的 .mobi / .azw3 电子书'),
   mixed('混合', '按扩展名自动区分视频与电子书'),
   music('音乐', '扫描该目录下的音频文件（MP3 / FLAC / WAV 等）');
@@ -30,8 +31,10 @@ class CloudLibrary {
     required this.type,
   });
 
-  /// 该媒体库是否参与指定类型的扫描（混合库参与全部类型）。
-  bool covers(CloudMediaType media) => type == media || type == CloudMediaType.mixed;
+  /// 该媒体库是否参与指定类型的扫描（混合库参与影视/电子书/音乐，不自动变为 STRM-only）。
+  bool covers(CloudMediaType media) =>
+      type == media ||
+      (type == CloudMediaType.mixed && media != CloudMediaType.strm);
 
   CloudLibrary copyWith({String? name, String? path, CloudMediaType? type}) {
     return CloudLibrary(
@@ -184,6 +187,8 @@ CloudMediaType guessCloudMediaType(String folderName) {
     '综艺', 'movies', 'movie', 'videos', 'video', 'anime', 'films', 'film',
     'drama', 'tv',
   ];
+  const strmKeys = ['strm'];
+  if (hasAny(strmKeys)) return CloudMediaType.strm;
   if (hasAny(ebookKeys)) return CloudMediaType.ebook;
   if (hasAny(musicKeys)) return CloudMediaType.music;
   if (hasAny(videoKeys)) return CloudMediaType.video;

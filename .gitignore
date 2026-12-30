@@ -55,3 +55,7 @@ dart_defines.json
 android/key.properties
 *.jks
 *.keystore
+
+# Local HLS decryption keys (do not commit)
+master.key
+*.key

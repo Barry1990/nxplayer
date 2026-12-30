@@ -14,6 +14,8 @@ IconData _mediaTypeIcon(CloudMediaType type) {
   switch (type) {
     case CloudMediaType.video:
       return Icons.movie_filter_outlined;
+    case CloudMediaType.strm:
+      return Icons.link_rounded;
     case CloudMediaType.ebook:
       return Icons.menu_book_rounded;
     case CloudMediaType.music:
@@ -27,6 +29,8 @@ Color _mediaTypeColor(CloudMediaType type) {
   switch (type) {
     case CloudMediaType.video:
       return AppTheme.primarySoft;
+    case CloudMediaType.strm:
+      return AppTheme.accentGold;
     case CloudMediaType.ebook:
       return AppTheme.accentGold;
     case CloudMediaType.music:
@@ -38,6 +42,7 @@ Color _mediaTypeColor(CloudMediaType type) {
 
 const List<CloudMediaType> _typeOptions = [
   CloudMediaType.video,
+  CloudMediaType.strm,
   CloudMediaType.ebook,
   CloudMediaType.music,
   CloudMediaType.mixed,

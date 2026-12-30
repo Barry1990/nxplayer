@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/screen_brightness.dart';
 import '../../data/player_mpv/mpv_player_engine.dart';
 import '../../domain/models/media_item.dart';
 import '../../domain/models/playback_info.dart';
@@ -19,6 +21,7 @@ import '../../domain/player/player_engine.dart';
 import '../../domain/providers/media_server_provider.dart';
 import '../app_providers.dart';
 import '../widgets/glass_surface.dart';
+import 'player_controls_widgets.dart';
 
 enum _VideoAspectMode {
   fit('自适应'),
@@ -79,6 +82,13 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   Duration _gestureSeekTargetPos = Duration.zero;
   double _gestureDragAccumX = 0;
   bool _isGestureVolume = false;
+  bool _isGestureBrightness = false;
+  double _brightness = 0.5;
+  bool _landscapeLocked = true;
+
+  bool get _isMobilePlatform =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
 
   // 中央/侧边临时提示胶囊
   String? _feedbackText;
@@ -128,6 +138,19 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     _loadEpisodesIfNeeded(_currentItem);
     WakelockPlus.enable().catchError((_) {});
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    if (_isMobilePlatform) {
+      SystemChrome.setPreferredOrientations(const [
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      unawaited(
+        ScreenBrightness.get().then((value) {
+          if (mounted && value != null) {
+            _brightness = value;
+          }
+        }),
+      );
+    }
   }
 
   void _bindStreams() {
@@ -284,6 +307,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           ? Duration(microseconds: startTicks ~/ 10)
           : Duration.zero;
 
+      final isHls = (source.container?.toLowerCase() == 'hls') ||
+          source.directPlayUrl.toLowerCase().contains('.m3u8');
       await _engine.open(
         url: source.directPlayUrl,
         startPosition: startPosition,
@@ -292,6 +317,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           ...source.httpHeaders,
         },
         autoPlay: true,
+        forceHlsDemuxer: isHls,
       );
 
       if (mounted) {
@@ -561,19 +587,59 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     _scheduleHideControls();
   }
 
+  void _adjustBrightness(double delta) {
+    final next = (_brightness + delta).clamp(0.01, 1.0);
+    _brightness = next;
+    unawaited(ScreenBrightness.set(next));
+    _showFeedback(
+      '亮度 ${(next * 100).round()}%',
+      icon: Icons.brightness_6_rounded,
+      alignment: Alignment.centerLeft,
+    );
+  }
+
+  void _toggleOrientation() {
+    if (!_isMobilePlatform) return;
+    final nextLandscape = !_landscapeLocked;
+    setState(() => _landscapeLocked = nextLandscape);
+    SystemChrome.setPreferredOrientations(
+      nextLandscape
+          ? const [
+              DeviceOrientation.landscapeLeft,
+              DeviceOrientation.landscapeRight,
+            ]
+          : const [
+              DeviceOrientation.portraitUp,
+            ],
+    );
+    _showFeedback(
+      nextLandscape ? '已切换横屏' : '已切换竖屏',
+      icon: Icons.screen_rotation_rounded,
+    );
+    _wakeControls();
+  }
+
   void _handleVerticalDragStart(DragStartDetails details, double width) {
     if (details.localPosition.dx >= width * 0.5) {
       _isGestureVolume = true;
+      _isGestureBrightness = false;
+    } else if (_isMobilePlatform) {
+      _isGestureBrightness = true;
+      _isGestureVolume = false;
     }
   }
 
   void _handleVerticalDragUpdate(DragUpdateDetails details) {
-    if (!_isGestureVolume) return;
-    _adjustVolume(-details.delta.dy * 0.45);
+    if (_isGestureVolume) {
+      _adjustVolume(-details.delta.dy * 0.45);
+    } else if (_isGestureBrightness) {
+      _adjustBrightness(-details.delta.dy * 0.004);
+    }
   }
 
   void _handleVerticalDragEnd(DragEndDetails details) {
     _isGestureVolume = false;
+    _isGestureBrightness = false;
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
@@ -796,7 +862,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 final detail = lang.isNotEmpty && track.title.trim().isNotEmpty
                     ? lang.toUpperCase()
                     : null;
-                return _SheetOption(
+                return PlayerSheetOption(
                   label: track.displayLabel,
                   detail: detail,
                   leadingIcon: Icons.audiotrack_rounded,
@@ -836,7 +902,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 final detail = lang.isNotEmpty && track.title.trim().isNotEmpty
                     ? lang.toUpperCase()
                     : null;
-                return _SheetOption(
+                return PlayerSheetOption(
                   label: track.displayLabel,
                   detail: detail,
                   leadingIcon: track.isNone
@@ -863,7 +929,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               ),
             ),
             for (final sub in externalSubs)
-              _SheetOption(
+              PlayerSheetOption(
                 label: sub.displayName,
                 leadingIcon: Icons.subtitles_outlined,
                 selected: false,
@@ -1040,7 +1106,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
         children: [
           for (final s in PlayerSettings.availableSpeeds)
-            _SheetOption(
+            PlayerSheetOption(
               label: '${s}x',
               detail: s == 1.0 ? '正常速度' : null,
               leadingIcon: Icons.speed_rounded,
@@ -1093,6 +1159,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     _focusNode.dispose();
     _engine.dispose();
     WakelockPlus.disable().catchError((_) {});
+    if (_isMobilePlatform) {
+      unawaited(ScreenBrightness.reset());
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setSystemUIOverlayStyle(AppTheme.overlayStyle);
     super.dispose();
@@ -1101,7 +1171,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   Widget _buildTopBar(String title) {
     return Row(
       children: [
-        _ScrimIconButton(
+        PlayerScrimIconButton(
           icon: Icons.arrow_back_rounded,
           tooltip: '返回 (Esc)',
           onTap: _exitPlayer,
@@ -1121,12 +1191,18 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             ),
           ),
         ),
-        _ScrimIconButton(
+        if (_isMobilePlatform)
+          PlayerScrimIconButton(
+            icon: Icons.screen_rotation_rounded,
+            tooltip: _landscapeLocked ? '切换为竖屏' : '切换为横屏',
+            onTap: _toggleOrientation,
+          ),
+        PlayerScrimIconButton(
           icon: Icons.aspect_ratio_rounded,
           tooltip: '画面比例：${_aspectMode.label} (C)',
           onTap: _cycleAspectMode,
         ),
-        _ScrimIconButton(
+        PlayerScrimIconButton(
           icon: Icons.analytics_outlined,
           tooltip: '解码信息 HUD (I)',
           onTap: _toggleHud,
@@ -1204,7 +1280,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 child: Text(
                   formatDuration(activePos),
                   maxLines: 1,
-                  style: _playerTimeStyle,
+                  style: playerTimeStyle,
                 ),
               ),
             ),
@@ -1223,7 +1299,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 child: Text(
                   '-${formatDuration(remaining)}',
                   maxLines: 1,
-                  style: _playerTimeStyle.copyWith(
+                  style: playerTimeStyle.copyWith(
                     color: Colors.white.withValues(alpha: 0.72),
                   ),
                 ),
@@ -1235,28 +1311,28 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             if (_previousEpisode != null)
-              _TransportButton(
+              PlayerTransportButton(
                 icon: Icons.skip_previous_rounded,
                 tooltip: '上一集 (P)',
                 onTap: () => _switchToEpisode(_previousEpisode!),
               ),
             const SizedBox(width: 4),
-            _TransportButton(
+            PlayerTransportButton(
               icon: Icons.replay_10_rounded,
               tooltip: '快退 10 秒',
               onTap: () => _seekRelative(-10),
             ),
             const SizedBox(width: 14),
-            _PlayPauseButton(isPlaying: _isPlaying, onTap: _engine.playOrPause),
+            PlayerPlayPauseButton(isPlaying: _isPlaying, onTap: _engine.playOrPause),
             const SizedBox(width: 14),
-            _TransportButton(
+            PlayerTransportButton(
               icon: Icons.forward_10_rounded,
               tooltip: '快进 10 秒',
               onTap: () => _seekRelative(10),
             ),
             const SizedBox(width: 4),
             if (_nextEpisode != null)
-              _TransportButton(
+              PlayerTransportButton(
                 icon: Icons.skip_next_rounded,
                 tooltip: '下一集 (N)',
                 onTap: () => _switchToEpisode(_nextEpisode!),
@@ -1268,28 +1344,28 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           children: [
             if (_episodes.length > 1)
               Expanded(
-                child: _ToolButton(
+                child: PlayerToolButton(
                   icon: Icons.playlist_play_rounded,
                   label: '选集',
                   onTap: _showEpisodesSheet,
                 ),
               ),
             Expanded(
-              child: _ToolButton(
+              child: PlayerToolButton(
                 icon: Icons.subtitles_rounded,
                 label: '字幕',
                 onTap: _showSubtitleSheet,
               ),
             ),
             Expanded(
-              child: _ToolButton(
+              child: PlayerToolButton(
                 icon: Icons.audiotrack_rounded,
                 label: '音轨',
                 onTap: _showAudioSheet,
               ),
             ),
             Expanded(
-              child: _ToolButton(
+              child: PlayerToolButton(
                 icon: Icons.speed_rounded,
                 label: _rate == 1.0 ? '倍速' : '${_rate}x',
                 active: _rate != 1.0,
@@ -1316,7 +1392,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         children: [
           Row(
             children: [
-              Text(formatDuration(activePos), style: _playerTimeStyle),
+              Text(formatDuration(activePos), style: playerTimeStyle),
               Expanded(
                 child: _buildSeekSlider(
                   positionMs: positionMs,
@@ -1326,7 +1402,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               ),
               Text(
                 formatDuration(effectiveDuration),
-                style: _playerTimeStyle.copyWith(
+                style: playerTimeStyle.copyWith(
                   color: Colors.white.withValues(alpha: 0.72),
                 ),
               ),
@@ -1335,39 +1411,39 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           Row(
             children: [
               if (_previousEpisode != null)
-                _TransportButton(
+                PlayerTransportButton(
                   icon: Icons.skip_previous_rounded,
                   tooltip: '上一集 (P)',
                   size: 26,
                   onTap: () => _switchToEpisode(_previousEpisode!),
                 ),
-              _TransportButton(
+              PlayerTransportButton(
                 icon: Icons.replay_10_rounded,
                 tooltip: '快退 10 秒',
                 size: 26,
                 onTap: () => _seekRelative(-10),
               ),
               const SizedBox(width: 8),
-              _PlayPauseButton(
+              PlayerPlayPauseButton(
                 isPlaying: _isPlaying,
                 onTap: _engine.playOrPause,
               ),
               const SizedBox(width: 8),
-              _TransportButton(
+              PlayerTransportButton(
                 icon: Icons.forward_10_rounded,
                 tooltip: '快进 10 秒',
                 size: 26,
                 onTap: () => _seekRelative(10),
               ),
               if (_nextEpisode != null)
-                _TransportButton(
+                PlayerTransportButton(
                   icon: Icons.skip_next_rounded,
                   tooltip: '下一集 (N)',
                   size: 26,
                   onTap: () => _switchToEpisode(_nextEpisode!),
                 ),
               const SizedBox(width: 14),
-              _TransportButton(
+              PlayerTransportButton(
                 icon: _volume <= 0
                     ? Icons.volume_off_rounded
                     : Icons.volume_up_rounded,
@@ -1415,17 +1491,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 ),
               ),
               if (_episodes.length > 1)
-                _WideActionButton(
+                PlayerWideActionButton(
                   icon: Icons.playlist_play_rounded,
                   label: '选集',
                   onTap: _showEpisodesSheet,
                 ),
-              _WideActionButton(
+              PlayerWideActionButton(
                 icon: Icons.audiotrack_rounded,
                 label: '音轨',
                 onTap: _showAudioSheet,
               ),
-              _WideActionButton(
+              PlayerWideActionButton(
                 icon: Icons.subtitles_rounded,
                 label: '字幕',
                 onTap: _showSubtitleSheet,
@@ -1743,7 +1819,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                           Positioned(
                             top: 86,
                             left: 20,
-                            child: _DecoderHudOverlay(
+                            child: PlayerDecoderHudOverlay(
                               stats: _decoderStats,
                               source: _activeSource,
                               mpvDuration: _duration,
@@ -1761,7 +1837,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
-                                _ControlScrims(isCompact: width < 600),
+                                PlayerControlScrims(isCompact: width < 600),
                                 SafeArea(
                                   child: Padding(
                                     padding: EdgeInsets.fromLTRB(
@@ -1813,463 +1889,3 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   }
 }
 
-const TextStyle _playerTimeStyle = TextStyle(
-  color: Colors.white,
-  fontSize: 12,
-  fontWeight: FontWeight.w600,
-  fontFeatures: [FontFeature.tabularFigures()],
-);
-
-/// 播放器控制层上下渐变遮罩
-class _ControlScrims extends StatelessWidget {
-  final bool isCompact;
-
-  const _ControlScrims({required this.isCompact});
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: isCompact ? 118 : 120,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.black.withValues(alpha: 0.78),
-                    Colors.black.withValues(alpha: 0.3),
-                    Colors.transparent,
-                  ],
-                  stops: const [0.0, 0.55, 1.0],
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: isCompact ? 240 : 190,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Colors.transparent,
-                    Colors.black.withValues(alpha: 0.55),
-                    Colors.black.withValues(alpha: 0.9),
-                  ],
-                  stops: const [0.0, 0.5, 1.0],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ScrimIconButton extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final bool active;
-
-  const _ScrimIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.active = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkResponse(
-          onTap: onTap,
-          radius: 24,
-          child: SizedBox(
-            width: 44,
-            height: 44,
-            child: Icon(
-              icon,
-              size: 24,
-              color: active ? AppTheme.primary : Colors.white,
-              shadows: const [Shadow(color: Color(0x99000000), blurRadius: 10)],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TransportButton extends StatelessWidget {
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final double size;
-
-  const _TransportButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.size = 28,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkResponse(
-          onTap: () {
-            HapticFeedback.selectionClick();
-            onTap();
-          },
-          radius: 26,
-          child: SizedBox(
-            width: 46,
-            height: 46,
-            child: Icon(
-              icon,
-              size: size,
-              color: Colors.white,
-              shadows: const [Shadow(color: Color(0x99000000), blurRadius: 10)],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PlayPauseButton extends StatelessWidget {
-  final bool isPlaying;
-  final VoidCallback onTap;
-
-  const _PlayPauseButton({required this.isPlaying, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {
-        HapticFeedback.lightImpact();
-        onTap();
-      },
-      child: Container(
-        width: 58,
-        height: 58,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: AppTheme.brandGradient,
-          boxShadow: [
-            BoxShadow(
-              color: AppTheme.primary.withValues(alpha: 0.36),
-              blurRadius: 22,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        child: Icon(
-          isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-          color: const Color(0xFF1A0900),
-          size: 34,
-        ),
-      ),
-    );
-  }
-}
-
-class _ToolButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool active;
-
-  const _ToolButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.active = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkResponse(
-        onTap: () {
-          HapticFeedback.selectionClick();
-          onTap();
-        },
-        radius: 36,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 22,
-                color: active ? AppTheme.primary : Colors.white,
-              ),
-              const SizedBox(height: 3),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: active
-                      ? AppTheme.primary
-                      : Colors.white.withValues(alpha: 0.86),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _WideActionButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  const _WideActionButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return TextButton.icon(
-      onPressed: onTap,
-      style: TextButton.styleFrom(
-        foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      ),
-      icon: Icon(icon, size: 18),
-      label: Text(
-        label,
-        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-      ),
-    );
-  }
-}
-
-/// 底部弹层中的单行选项
-class _SheetOption extends StatelessWidget {
-  final String label;
-  final String? detail;
-  final IconData? leadingIcon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _SheetOption({
-    required this.label,
-    this.detail,
-    this.leadingIcon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: selected
-                  ? AppTheme.primary.withValues(alpha: 0.12)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: selected
-                    ? AppTheme.primary.withValues(alpha: 0.45)
-                    : Colors.transparent,
-                width: 0.8,
-              ),
-            ),
-            child: Row(
-              children: [
-                if (leadingIcon != null) ...[
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.06),
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: Icon(
-                      leadingIcon,
-                      size: 17,
-                      color: selected
-                          ? AppTheme.primarySoft
-                          : AppTheme.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: selected
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: selected ? AppTheme.primarySoft : Colors.white,
-                        ),
-                      ),
-                      if (detail != null) ...[
-                        const SizedBox(height: 1),
-                        Text(
-                          detail!,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: AppTheme.textTertiary,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (selected)
-                  const Icon(
-                    Icons.check_circle_rounded,
-                    size: 20,
-                    color: AppTheme.primary,
-                  )
-                else
-                  const SizedBox(width: 20),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DecoderHudOverlay extends StatelessWidget {
-  final DecoderStats stats;
-  final MediaSourceInfo? source;
-  final Duration mpvDuration;
-  final Duration? metaDuration;
-
-  const _DecoderHudOverlay({
-    required this.stats,
-    required this.source,
-    required this.mpvDuration,
-    required this.metaDuration,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final isHw = stats.isHardwareDecoding;
-    final effectiveBitrate = stats.videoBitrate > 0
-        ? stats.videoBitrate
-        : source?.bitrate;
-    final bitrate = formatBitrate(effectiveBitrate);
-    final sizeBytes = source?.sizeBytes ?? 0;
-    final size = sizeBytes >= 1024 * 1024 ? formatBytes(sizeBytes) : '';
-
-    return GlassSurface(
-      borderRadius: BorderRadius.circular(14),
-      color: const Color(0xCC0C0E14),
-      borderColor: isHw
-          ? AppTheme.primary.withValues(alpha: 0.55)
-          : AppTheme.danger.withValues(alpha: 0.55),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      child: DefaultTextStyle(
-        style: const TextStyle(
-          color: Colors.white,
-          fontSize: 12,
-          height: 1.55,
-          fontFamily: 'monospace',
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  isHw ? Icons.memory_rounded : Icons.warning_amber_rounded,
-                  size: 14,
-                  color: isHw ? AppTheme.primary : AppTheme.accentGold,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  isHw
-                      ? '硬解开启 (${stats.hwdecCurrent})'
-                      : '软解模式 (${stats.hwdecCurrent})',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: isHw ? AppTheme.primary : AppTheme.accentGold,
-                  ),
-                ),
-              ],
-            ),
-            Text('封装格式: ${stats.fileFormat}'),
-            Text(
-              '可跳转: ${stats.seekable ? '是' : '否'}',
-              style: TextStyle(
-                color: stats.seekable ? Colors.white : AppTheme.accentGold,
-              ),
-            ),
-            Text('mpv 时长: ${formatDuration(mpvDuration)}'),
-            if (metaDuration != null && metaDuration! > Duration.zero)
-              Text('Emby 时长: ${formatDuration(metaDuration!)}'),
-            if (stats.playlistCount > 1)
-              Text(
-                '分片播放列表: ${stats.playlistCount} 段',
-                style: const TextStyle(color: AppTheme.accentGold),
-              ),
-            Text('视频编码: ${stats.videoCodec}'),
-            Text('音频编码: ${stats.audioCodec}'),
-            if (stats.width > 0 && stats.height > 0)
-              Text(
-                '分辨率: ${stats.width}x${stats.height}'
-                '${stats.fps > 0 ? ' @ ${stats.fps.toStringAsFixed(2)} fps' : ''}',
-              ),
-            if (bitrate.isNotEmpty) Text('码率: $bitrate'),
-            if (size.isNotEmpty) Text('文件大小: $size'),
-          ],
-        ),
-      ),
-    );
-  }
-}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/storage/hls_key_store.dart';
 import '../../core/theme/app_theme.dart';
 import '../../domain/models/player_settings.dart';
 import '../app_providers.dart';
@@ -18,15 +19,36 @@ String hwDecModeShortLabel(HwDecMode mode) {
   }
 }
 
-/// 播放设置子页面：播放内核硬解码、网络预读缓存与默认倍速。
-class PlaybackSettingsPage extends ConsumerWidget {
+/// 播放设置子页面：播放内核硬解码、网络预读缓存、默认倍速与 HLS 解密密钥。
+class PlaybackSettingsPage extends ConsumerStatefulWidget {
   const PlaybackSettingsPage({super.key});
 
-  Future<void> _pickCacheSize(
-    BuildContext context,
-    WidgetRef ref,
-    int current,
-  ) async {
+  @override
+  ConsumerState<PlaybackSettingsPage> createState() =>
+      _PlaybackSettingsPageState();
+}
+
+class _PlaybackSettingsPageState extends ConsumerState<PlaybackSettingsPage> {
+  bool _hlsKeyLoaded = false;
+  bool _hlsKeyConfigured = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshHlsKeyStatus();
+  }
+
+  Future<void> _refreshHlsKeyStatus() async {
+    final store = ref.read(hlsKeyStoreProvider);
+    await store.ensureLoaded();
+    if (!mounted) return;
+    setState(() {
+      _hlsKeyLoaded = true;
+      _hlsKeyConfigured = store.isConfigured;
+    });
+  }
+
+  Future<void> _pickCacheSize(int current) async {
     final picked = await showSettingsOptionPicker<int>(
       context: context,
       title: '网络预读缓存大小',
@@ -47,11 +69,7 @@ class PlaybackSettingsPage extends ConsumerWidget {
     }
   }
 
-  Future<void> _pickSpeed(
-    BuildContext context,
-    WidgetRef ref,
-    double current,
-  ) async {
+  Future<void> _pickSpeed(double current) async {
     final picked = await showSettingsOptionPicker<double>(
       context: context,
       title: '默认播放倍速',
@@ -70,8 +88,122 @@ class PlaybackSettingsPage extends ConsumerWidget {
     }
   }
 
+  Future<void> _editHlsKey() async {
+    final controller = TextEditingController();
+    final store = ref.read(hlsKeyStoreProvider);
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useRootNavigator: true,
+      backgroundColor: AppTheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            18,
+            20,
+            MediaQuery.viewInsetsOf(ctx).bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'HLS AES-128 解密密钥',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '输入 16 字节密钥的 32 位十六进制字符串（用于解密百度网盘加密 m3u8），仅保存于系统安全存储。',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  height: 1.4,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: controller,
+                obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                decoration: InputDecoration(
+                  hintText: '例如：00112233445566778899aabbccddeeff',
+                  filled: true,
+                  fillColor: AppTheme.surfaceHigh,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: AppTheme.border),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  if (store.isConfigured) ...[
+                    OutlinedButton(
+                      onPressed: () => Navigator.of(ctx).pop('clear'),
+                      child: const Text('清除'),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.of(ctx).pop('save'),
+                      child: const Text('保存密钥'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (!mounted) {
+      controller.dispose();
+      return;
+    }
+
+    if (action == 'clear') {
+      await store.clear();
+      await _refreshHlsKeyStatus();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              HlsKeyStore.hasEnvKey
+                  ? '已清除本地覆盖密钥（仍使用构建期注入密钥）'
+                  : '已清除 HLS 解密密钥',
+            ),
+          ),
+        );
+      }
+    } else if (action == 'save') {
+      final raw = controller.text;
+      final ok = await store.saveHex(raw);
+      await _refreshHlsKeyStatus();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(ok ? '已保存 HLS AES-128 解密密钥' : '密钥格式无效，需为 32 位十六进制字符'),
+          ),
+        );
+      }
+    }
+    controller.dispose();
+  }
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final settings = ref.watch(playerSettingsProvider);
 
     return SettingsSubPage(
@@ -101,7 +233,7 @@ class PlaybackSettingsPage extends ConsumerWidget {
               icon: Icons.sd_storage_outlined,
               title: '网络预读缓存大小',
               subtitle: '公网高码率 4K 建议调至 128 MB 以上',
-              onTap: () => _pickCacheSize(context, ref, settings.cacheSizeMb),
+              onTap: () => _pickCacheSize(settings.cacheSizeMb),
               trailing: SettingsValueTrailing('${settings.cacheSizeMb} MB'),
             ),
             const SettingsGroupDivider(),
@@ -109,8 +241,28 @@ class PlaybackSettingsPage extends ConsumerWidget {
               icon: Icons.speed_rounded,
               title: '默认播放倍速',
               subtitle: '新打开的视频将按此倍速播放',
-              onTap: () => _pickSpeed(context, ref, settings.defaultSpeed),
+              onTap: () => _pickSpeed(settings.defaultSpeed),
               trailing: SettingsValueTrailing('${settings.defaultSpeed}x'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        const SettingsSectionTitle('加密播放（HLS）'),
+        SettingsGroup(
+          children: [
+            SettingsTile(
+              icon: Icons.vpn_key_outlined,
+              iconColor: AppTheme.accentGold,
+              title: 'HLS 解密密钥（AES-128）',
+              subtitle: !_hlsKeyLoaded
+                  ? '正在读取密钥状态...'
+                  : (_hlsKeyConfigured
+                      ? '已配置（16 字节），直连百度网盘 m3u8 时自动本地解密'
+                      : '未配置；播放加密 m3u8 时将沿用清单内的 Key 地址'),
+              trailing: SettingsValueTrailing(
+                _hlsKeyConfigured ? '已配置' : '未配置',
+              ),
+              onTap: _editHlsKey,
             ),
           ],
         ),
@@ -130,39 +282,34 @@ class _HwDecTile extends StatelessWidget {
     required this.onTap,
   });
 
-  IconData _iconFor(HwDecMode mode) {
-    switch (mode) {
-      case HwDecMode.autoSafe:
-        return Icons.memory_rounded;
-      case HwDecMode.autoCopySafe:
-        return Icons.tune_rounded;
-      case HwDecMode.software:
-        return Icons.developer_board_outlined;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final accent = selected ? AppTheme.primary : AppTheme.textSecondary;
     return InkWell(
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-        color: selected
-            ? AppTheme.primary.withValues(alpha: 0.06)
-            : Colors.transparent,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
               width: 34,
               height: 34,
               decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.12),
+                color: selected
+                    ? AppTheme.primary.withValues(alpha: 0.16)
+                    : AppTheme.surfaceHigh,
                 borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: selected
+                      ? AppTheme.primary.withValues(alpha: 0.48)
+                      : AppTheme.border,
+                  width: 0.8,
+                ),
               ),
-              child: Icon(_iconFor(mode), size: 18, color: accent),
+              child: Icon(
+                Icons.memory_rounded,
+                size: 18,
+                color: selected ? AppTheme.primarySoft : AppTheme.textSecondary,
+              ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -171,11 +318,10 @@ class _HwDecTile extends StatelessWidget {
                 children: [
                   Text(
                     mode.label,
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 14.5,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                      color: selected ? Colors.white : AppTheme.textPrimary,
-                      height: 1.3,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -183,7 +329,6 @@ class _HwDecTile extends StatelessWidget {
                     mode.description,
                     style: const TextStyle(
                       fontSize: 12,
-                      height: 1.35,
                       color: AppTheme.textSecondary,
                     ),
                   ),
@@ -191,13 +336,12 @@ class _HwDecTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Icon(
-                selected ? Icons.check_circle_rounded : Icons.circle_outlined,
-                size: 20,
-                color: selected ? AppTheme.primary : AppTheme.textTertiary,
-              ),
+            Icon(
+              selected
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              size: 20,
+              color: selected ? AppTheme.primary : AppTheme.textTertiary,
             ),
           ],
         ),
